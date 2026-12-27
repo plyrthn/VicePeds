@@ -54,7 +54,7 @@ export function bakeMesh(mesh, withNormals) {
       v.fromBufferAttribute(P, i).applyMatrix4(mesh.matrixWorld).toArray(pos, i * 3);
       if (N) v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize().toArray(nrm, i * 3);
     }
-    return { pos, nrm, zero };
+    return { pos, nrm, zero, morphs: faceShapes(mesh).map(([name, d]) => [name, turned(d, () => mesh.matrixWorld)]) };
   }
   const sk = mesh.skeleton;
   const B = sk.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b ? b.matrixWorld : new THREE.Matrix4(), sk.boneInverses[i]).elements);
@@ -64,6 +64,9 @@ export function bakeMesh(mesh, withNormals) {
   const SW = g.attributes.skinWeight;
   const e = new Float32Array(16);
   const m = new THREE.Matrix4();
+  const shapes = faceShapes(mesh);
+  const moved = shapes.map(() => new Float32Array(n * 3));
+  const d = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
     e.fill(0);
     let total = 0;
@@ -84,12 +87,41 @@ export function bakeMesh(mesh, withNormals) {
     }
     m.premultiply(post).multiply(pre);
     v.fromBufferAttribute(P, i).applyMatrix4(m).toArray(pos, i * 3);
+    shapes.forEach(([, from], k) => turn(d.fromArray(from, i * 3), m).toArray(moved[k], i * 3));
     if (N) {
       nm.getNormalMatrix(m);
       v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize().toArray(nrm, i * 3);
     }
   }
-  return { pos, nrm, zero };
+  return { pos, nrm, zero, morphs: shapes.map(([name], k) => [name, moved[k]]) };
+}
+
+// a movement, not a place: turned and scaled by the matrix, not shifted by it
+function turn(v, m) {
+  const e = m.elements;
+  return v.set(e[0] * v.x + e[4] * v.y + e[8] * v.z, e[1] * v.x + e[5] * v.y + e[9] * v.z, e[2] * v.x + e[6] * v.y + e[10] * v.z);
+}
+
+function turned(deltas, matrix) {
+  const out = new Float32Array(deltas.length);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < deltas.length; i += 3) turn(v.fromArray(deltas, i), matrix()).toArray(out, i);
+  return out;
+}
+
+// The blink and mouth shapes, as movements from the mesh. Other blend shapes aren't kept.
+function faceShapes(mesh) {
+  const g = mesh.geometry;
+  const out = [];
+  for (const [name, at] of Object.entries(mesh.morphTargetDictionary || {})) {
+    const a = /^vrc\.(blink|v_)/.test(name) && g.morphAttributes.position?.[at];
+    if (!a) continue;
+    const d = new Float32Array(a.count * 3);
+    for (let i = 0; i < a.count; i++)
+      for (let c = 0; c < 3; c++) d[i * 3 + c] = a.getComponent(i, c) - (g.morphTargetsRelative ? 0 : g.attributes.position.getComponent(i, c));
+    out.push([name, d]);
+  }
+  return out;
 }
 
 const worldPos = (o) => o.getWorldPosition(new THREE.Vector3());
@@ -543,6 +575,10 @@ export function fit(src, map, target, options = {}) {
       out.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(skinIndex, 4));
       out.setAttribute("skinWeight", new THREE.Float32BufferAttribute(skinWeight, 4));
       if (!baked.nrm) out.computeVertexNormals();
+      if (baked.morphs.length) {
+        out.morphTargetsRelative = true;
+        out.morphAttributes.position = baked.morphs.map(([name, d]) => Object.assign(new THREE.BufferAttribute(d, 3), { name }));
+      }
       const mats = Array.isArray(mesh.material) ? mesh.material.map(toStandard) : toStandard(mesh.material);
       const sm = new THREE.SkinnedMesh(out, mats);
       sm.name = mesh.name || "mesh";
@@ -552,7 +588,7 @@ export function fit(src, map, target, options = {}) {
       meshes.push(sm);
     }
     if (zeroCount) report.push({ level: "warn", text: `${zeroCount} vertices had no bone weights: tied to the nearest joint` });
-    if (morphs) report.push({ level: "info", text: `Blend shapes (facial expressions) on ${morphs} mesh${morphs === 1 ? "" : "es"} are not kept` });
+    if (morphs) report.push({ level: "info", text: `Blend shapes on ${morphs} mesh${morphs === 1 ? "" : "es"}: only blink and mouth shapes (vrc.blink, vrc.v_*) are kept` });
 
     root.userData.characterswap = {
       tool: "VicePeds Importer",

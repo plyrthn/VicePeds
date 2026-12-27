@@ -215,6 +215,10 @@ def make(source, name, out, jiggle=False):
                 rig = os.path.join(BUILD, "jiggle.rig")
                 jig.apply(source, os.path.join(BUILD, "jiggle.glb"), rig)
                 source = os.path.join(BUILD, "jiggle.glb")
+            import face  # blink and mouth, for a model that brought VRChat's shapes
+            own = rig or os.path.join(BUILD, "face.rig")
+            if face.apply(source, os.path.join(BUILD, "face.glb"), own):
+                source, rig = os.path.join(BUILD, "face.glb"), own
             mod, images, height, kind = from_glb(source)
 
         say(step="pack", text="Packing the character")

@@ -60,7 +60,7 @@ export async function loadFiles(files, host) {
   let animations = [];
   let notes = [];
   let finish = null;
-  let female;
+  let female, jiggle;
   try {
     let buffer;
     if (ext === "blend" || ext === "unitypackage") {
@@ -71,6 +71,7 @@ export async function loadFiles(files, host) {
       buffer = new Uint8Array(made.bytes).buffer;
       notes = made.notes || [];
       female = made.female;
+      jiggle = made.jiggle;
     } else buffer = await main.arrayBuffer();
     if (OTHER_EXT.test(main.name)) {
       ({ root, animations, notes, finish } = await readOther(ext, buffer, { name: main.name, files: beside, manager, missing }));
@@ -104,7 +105,7 @@ export async function loadFiles(files, host) {
   if (pending) await Promise.race([idle, new Promise((r) => setTimeout(r, 30000))]);
   if (finish) await finish();
   setTimeout(() => blobs.forEach((u) => URL.revokeObjectURL(u)), 60000);
-  return { root, animations, path, fileName: main.name, format: ext.toUpperCase(), size: main.size, missing: [...missing], notes, female };
+  return { root, animations, path, fileName: main.name, format: ext.toUpperCase(), size: main.size, missing: [...missing], notes, female, jiggle };
 }
 
 // The looks of a model's meshes: how many materials, which images, and the parts without a colour of their own.
@@ -189,6 +190,7 @@ export function describeSource(loaded) {
     path: loaded.path || "",
     format: loaded.format,
     female: loaded.female,
+    jiggle: loaded.jiggle,
     size: loaded.size,
     missing: loaded.missing,
     animations: loaded.animations,

@@ -170,8 +170,42 @@ def looks(mat, info):
             bpy.data.images.remove(small)
 
 
-def set_shapes(obj, weights):
-    """The prefab's blend shape weights, baked into the mesh: the game's format has no blend shapes."""
+# VRChat's fifteen mouth shapes, in the order the descriptor lists them
+VISEMES = "sil PP FF TH DD kk CH SS nn RR aa E ih oh ou".split()
+
+
+def eyelid_index(settings):
+    """Which shape of the eyelid mesh blinks: Unity writes the int list as hex, four bytes each, low byte first."""
+    packed = settings.get("eyelidsBlendshapes")
+    if isinstance(packed, str) and len(packed) >= 8:
+        return int.from_bytes(bytes.fromhex(packed[:8]), "little", signed=True)
+    return packed[0] if isinstance(packed, list) and packed else -1
+
+
+def face_shapes(descriptor, objects):
+    """{"vrc.blink" or "vrc.v_*": the avatar's own shape key}, as its descriptor says, else by name."""
+    names = [k.name for o in objects.values() if o.data.shape_keys for k in o.data.shape_keys.key_blocks[1:]]
+    said = descriptor.get("VisemeBlendShapes") or []
+    out = {}
+    for i, viseme in enumerate(VISEMES):
+        own = said[i] if i < len(said) else None
+        own = own if own in names else next((n for n in names if n.lower() == f"vrc.v_{viseme}".lower()), None)
+        if own:
+            out[f"vrc.v_{viseme.lower()}"] = own
+    settings = descriptor.get("customEyeLookSettings") or {}
+    mesh = objects.get((settings.get("eyelidsSkinnedMesh") or {}).get("fileID"))
+    index = eyelid_index(settings)
+    if mesh and mesh.data.shape_keys and 0 <= index < len(mesh.data.shape_keys.key_blocks) - 1:
+        out["vrc.blink"] = mesh.data.shape_keys.key_blocks[index + 1].name
+    else:
+        own = next((n for n in names if re.fullmatch(r"(vrc\.)?(eye.?)?blink", n, re.I)), None)
+        if own:
+            out["vrc.blink"] = own
+    return out
+
+
+def set_shapes(obj, weights, face):
+    """The prefab's blend shape weights, baked into the mesh. Only the FACE shapes stay, for the blink and mouth."""
     keys = obj.data.shape_keys
     if not keys:
         return
@@ -181,10 +215,28 @@ def set_shapes(obj, weights):
         key.value = w
     obj.active_shape_key_index = 0
     mixed = obj.shape_key_add(name="shown", from_mix=True)
-    coords = [0.0] * (len(obj.data.vertices) * 3)
-    mixed.data.foreach_get("co", coords)
+    size = len(obj.data.vertices) * 3
+
+    def read(key):
+        values = [0.0] * size
+        key.data.foreach_get("co", values)
+        return values
+
+    coords = read(mixed)
+    moved = {}
+    for name, own in face.items():
+        key = keys.key_blocks.get(own)
+        if key:
+            delta = [a - b for a, b in zip(read(key), read(key.relative_key))]
+            if any(abs(d) > 1e-7 for d in delta):
+                moved[name] = delta
     obj.shape_key_clear()
     obj.data.vertices.foreach_set("co", coords)
+    if moved:
+        obj.shape_key_add(name="Basis", from_mix=False)
+        for name, delta in moved.items():
+            key = obj.shape_key_add(name=name, from_mix=False)
+            key.data.foreach_set("co", [c + d for c, d in zip(coords, delta)])
     obj.data.update()
 
 
@@ -269,7 +321,7 @@ def build(source, out, want, folder):
     say("STEP", f"Reading the avatar {os.path.basename(assets[guid]['path'])}")
     avatar = pkg.avatar(guid)
 
-    keep, made, used = [], {}, set()
+    keep, made, used, found_meshes = [], {}, set(), {}
     for r in avatar["renderers"]:
         if not r["shown"]:
             continue
@@ -285,7 +337,17 @@ def build(source, out, want, folder):
             obj.data = obj.data.copy()
             bpy.context.collection.objects.link(obj)
         used.add(obj)
-        set_shapes(obj, r["weights"])
+        found_meshes[r["id"]] = obj
+    face = face_shapes(avatar["descriptor"], found_meshes)
+    if "vrc.blink" not in face:
+        pkg.warn("No blink shape was found: the eyes won't blink")
+    if not any(name.startswith("vrc.v_") for name in face):
+        pkg.warn("No mouth shapes were found: the mouth won't follow your voice")
+    for r in avatar["renderers"]:
+        obj = found_meshes.get(r["id"]) if r["shown"] else None
+        if not obj:
+            continue
+        set_shapes(obj, r["weights"], face)
         if not obj.find_armature() and obj.parent_type != "BONE":
             pkg.warn(f"{r['name']} isn't attached to any bone (a prop held by a constraint or toggle), so it's left out")
             continue
@@ -327,11 +389,11 @@ def build(source, out, want, folder):
         bpy.data.objects.remove(o, do_unlink=True)
 
     say("STEP", "Writing the model")
-    bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_animations=False, export_morph=False,
+    bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_animations=False, export_morph=True, export_morph_normal=False,
                               export_image_format="AUTO", export_yup=True, export_extras=True)
     n = add_roles(out, roles)
     report = {"prefab": assets[guid]["path"], "avatars": [p for _, p in found], "meshes": sorted(o.name for o in keep),
-              "materials": sorted(m.name for m in made.values() if m), "humanoidBones": n, "warnings": pkg.warnings,
+              "materials": sorted(m.name for m in made.values() if m), "humanoidBones": n, "warnings": pkg.warnings, "physbones": avatar["physbones"],
               # breast bones are how a package says it wants the woman's skeleton
               "female": bool(main and any(re.search(r"breast|boob|bust|oppai|\u80f8|\u4e73", bone.name, re.I) for bone in main.data.bones))}
     with open(out + ".json", "w", encoding="utf-8") as f:

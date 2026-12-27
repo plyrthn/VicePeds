@@ -9,7 +9,7 @@ Build from source to get these: there is no release yet, and **none has been tri
 | Jiggle for a new woman's character (opt in) | Importer, **Jiggle** | |
 | Higher triangle limit, cut further only when the points don't fit | Importer | #12 |
 | **Play as** rows at the top of the menu | F3 | |
-| Jiggle, blink and microphone mouth from a `.rig` file beside the character (blink and mouth shapes are not generated yet) | F3, **Character extras** | |
+| Jiggle, blink and microphone mouth from a `.rig` file beside the character (blink and mouth are made from the model's VRChat shapes when the character is built) | F3, **Character extras** | |
 | Skip autosaves while you are another character (off by default) | F3, **Character extras** | #8 |
 | Shine (metal and roughness) maps in `.character` files | Loader | |
 

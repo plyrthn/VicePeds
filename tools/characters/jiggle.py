@@ -49,6 +49,48 @@ def furthest(points, side, low, high, front):
     return tuple(sum(p[i] for p in top) / len(top) for i in range(3))
 
 
+def four(w):
+    """The four largest of {joint: weight}, as glTF holds them."""
+    best = sorted(w.items(), key=lambda x: -x[1])[:4]
+    total = sum(x for _, x in best) or 1.0
+    return [j for j, _ in best] + [0] * (4 - len(best)), [x / total for _, x in best] + [0.0] * (4 - len(best))
+
+
+def write_weights(doc, data, attributes, rows):
+    """Puts (joints, weights) rows back over a primitive's own."""
+    for which, accessor in ((0, attributes["JOINTS_0"]), (1, attributes["WEIGHTS_0"])):
+        a = doc["accessors"][accessor]
+        view = doc["bufferViews"][a["bufferView"]]
+        fmt, size, most = PACK[a["componentType"]]
+        start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        stride = view.get("byteStride") or 4 * size
+        for i, row in enumerate(rows):
+            values = row[which]
+            if which and most:
+                values = [round(x * most) for x in values]
+            struct.pack_into("<4" + fmt, data, start + stride * i, *values)
+
+
+def save_glb(path, doc, data):
+    head = json.dumps(doc).encode()
+    head += b" " * (-len(head) % 4)
+    data = bytes(data) + bytes(-len(data) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + len(data)) + struct.pack("<I4s", len(head), b"JSON") + head)
+        f.write(struct.pack("<I4s", len(data), b"BIN\0") + data)
+
+
+def fmt(values):
+    return " ".join(f"{x:.5f}" for x in values)
+
+
+def anchor_line(rest, name):
+    a, b, c, parent = ANCHORS[name]
+    axes = rest[parent][1]
+    game = [axes[0], [-x for x in axes[2]], axes[1]]  # the game's bone axes: the file's with y and z swapped round
+    return f"anchor {name} {a} {b} {c} {fmt(rest[a][0] + rest[b][0] + rest[c][0])} {fmt([x for v in game for x in v])}"
+
+
 def apply(source, out_glb, out_rig):
     glb = Glb(source)
     doc, data = glb.json, bytearray(glb.bin)
@@ -106,34 +148,12 @@ def apply(source, out_glb, out_rig):
                 if amount >= 0.004 and bone in index:
                     w = {j: x * (1 - amount) for j, x in w.items()}
                     w[index[bone]] = w.get(index[bone], 0) + amount
-            best = sorted(w.items(), key=lambda x: -x[1])[:4]
-            total = sum(x for _, x in best) or 1.0
-            new.append(([j for j, _ in best] + [0] * (4 - len(best)), [x / total for _, x in best] + [0.0] * (4 - len(best))))
-        for which, accessor in ((0, attributes["JOINTS_0"]), (1, attributes["WEIGHTS_0"])):
-            a = doc["accessors"][accessor]
-            view = doc["bufferViews"][a["bufferView"]]
-            fmt, size, most = PACK[a["componentType"]]
-            start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
-            stride = view.get("byteStride") or 4 * size
-            for i, row in enumerate(new):
-                values = row[which]
-                if which and most:
-                    values = [round(x * most) for x in values]
-                struct.pack_into("<4" + fmt, data, start + stride * i, *values)
+            new.append(four(w))
+        write_weights(doc, data, attributes, new)
 
-    head = json.dumps(doc).encode()
-    head += b" " * (-len(head) % 4)
-    data += bytes(-len(data) % 4)
-    with open(out_glb, "wb") as f:
-        f.write(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + len(data)) + struct.pack("<I4s", len(head), b"JSON") + head)
-        f.write(struct.pack("<I4s", len(data), b"BIN\0") + data)
+    save_glb(out_glb, doc, data)
 
-    fmt = lambda values: " ".join(f"{x:.5f}" for x in values)
-    lines = ["# written by tools/characters/jiggle.py"]
-    for name, (a, b, c, parent) in ANCHORS.items():
-        axes = rest[parent][1]
-        game = [axes[0], [-x for x in axes[2]], axes[1]]  # the game's bone axes: the file's with y and z swapped round
-        lines.append(f"anchor {name} {a} {b} {c} {fmt(rest[a][0] + rest[b][0] + rest[c][0])} {fmt([x for v in game for x in v])}")
+    lines = ["# written by tools/characters/jiggle.py", *(anchor_line(rest, name) for name in ANCHORS)]
     for bone, side, centre, *_ in spots:
         if bone == "PH_CarriableWaist":
             continue

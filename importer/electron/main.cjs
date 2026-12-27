@@ -315,7 +315,7 @@ async function openBlend(sender, from) {
     if (end || !fs.existsSync(out)) return { error: end || "Blender couldn't open that file." };
     const report = unity && fs.existsSync(out + ".json") ? JSON.parse(await fs.promises.readFile(out + ".json", "utf8")) : null;
     const notes = report ? report.warnings.slice(0, 8).map((text) => ({ level: "warn", text })) : [];
-    return { bytes: await fs.promises.readFile(out), notes, female: report?.female };
+    return { bytes: await fs.promises.readFile(out), notes, female: report?.female, jiggle: !!(report?.female && report.physbones) };
   } catch (e) {
     return { error: e.message };
   } finally {

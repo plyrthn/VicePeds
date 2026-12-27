@@ -19,10 +19,16 @@ Left out, with a note under Check fit:
 - see-through layers over the eyes (the game draws everything solid)
 - models that aren't FBX
 
-Not carried over: animations, toggles, menus, contacts, PhysBones, visemes and blinking. VRCFury and other
-build-time tools only run inside Unity, so what they add isn't there. For those, bake the avatar in Unity first.
+Also carried over:
+
+- blink and mouth: the descriptor's viseme and blink shapes go through the fit, and when the character is built
+  they become moves of face bones in its `.rig` file (close to the shapes, not exact)
+- PhysBones: with any, a woman's character has "Jiggle" ticked. The swing is the plugin's own, not your settings
+
+Not carried over: animations, toggles, menus, contacts and eye tracking. VRCFury and other build-time tools only
+run inside Unity, so what they add isn't there. For those, bake the avatar in Unity first.
 
 Limits: assets must be saved as text (Unity's default), and locked shaders lose their settings' names.
 Check that you are allowed to use the avatar in a game.
 
-`python test_package.py` checks the reader.
+`python test_package.py` checks the reader, `python ../characters/test_face.py` the face fit.

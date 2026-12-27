@@ -377,16 +377,20 @@ class Package:
             return True
 
         filters = {o["data"].get("m_GameObject", {}).get("fileID"): o["data"] for o in objects.values() if o["cls"] == MESHFILTER}
-        renderers, descriptor = [], None
+        renderers, descriptor, physbones = [], None, 0
         for oid, o in objects.items():
             data = o["data"]
             if o["cls"] == BEHAVIOUR and "ViewPosition" in data and "lipSync" in data:
                 descriptor = data
+            # a VRCPhysBone: the avatar has things that swing
+            if o["cls"] == BEHAVIOUR and "pull" in data and "immobile" in data:
+                physbones += 1
             if o["cls"] not in (SKINNED, MESHRENDERER):
                 continue
             go = data.get("m_GameObject", {}).get("fileID")
             mesh = data.get("m_Mesh") or filters.get(go, {}).get("m_Mesh") or {}
             renderers.append({
+                "id": oid,
                 "name": objects.get(go, {}).get("data", {}).get("m_Name", ""),
                 "shown": shown(go) and str(data.get("m_Enabled", 1)) != "0",
                 "model": data.get("model") or mesh.get("guid"),
@@ -397,7 +401,7 @@ class Package:
             })
         if not descriptor:
             raise Unreadable("no VRChat avatar descriptor was found in that prefab")
-        return {"renderers": renderers, "descriptor": descriptor}
+        return {"renderers": renderers, "descriptor": descriptor, "physbones": physbones}
 
     # ---------- materials and model files ----------
     def material(self, guid):

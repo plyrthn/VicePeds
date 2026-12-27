@@ -501,6 +501,7 @@ function setSource(src, sameLook) {
   else if (state.src) disposeObject(state.src.norm, true);
   state.src = src;
   if (!sameLook) $("look").value = "plain";
+  if (!sameLook) $("gameJiggle").checked = !!src.jiggle; // ticked for a package with PhysBones
   if (!sameLook && src.female !== undefined) {
     // a package says which it is; the skeleton picker follows
     $("target").value = src.female ? "female" : "male";
