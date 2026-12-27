@@ -6,7 +6,7 @@ import { plainParts } from "./look.js";
 import { OTHER_EXT, readOther } from "./formats.js";
 import { TGALoader } from "three/addons/loaders/TGALoader.js";
 
-export const MODEL_EXT = /\.(fbx|glb|gltf|vrm|obj|dae|stl|ply|3ds|usdz)$/i;
+export const MODEL_EXT = /\.(fbx|glb|gltf|vrm|obj|dae|stl|ply|3ds|usdz|unitypackage)$/i;
 export const FORMATS = ".fbx, .glb, .obj, .blend or other 3D model"; // for messages
 const baseName = (url) => {
   const name = String(url).split("?")[0].split(/[\\/]/).pop() || "";
@@ -60,14 +60,17 @@ export async function loadFiles(files, host) {
   let animations = [];
   let notes = [];
   let finish = null;
+  let female;
   try {
     let buffer;
-    if (ext === "blend") {
-      if (!host?.openBlend || !path) throw new Error("opening .blend files needs the desktop app");
+    if (ext === "blend" || ext === "unitypackage") {
+      if (!host?.openBlend || !path) throw new Error(`opening .${ext} files needs the desktop app`);
       const made = await host.openBlend(path);
       if (made.error) throw new Error(made.error);
       if (made.canceled) throw new Error("it needs Blender");
       buffer = new Uint8Array(made.bytes).buffer;
+      notes = made.notes || [];
+      female = made.female;
     } else buffer = await main.arrayBuffer();
     if (OTHER_EXT.test(main.name)) {
       ({ root, animations, notes, finish } = await readOther(ext, buffer, { name: main.name, files: beside, manager, missing }));
@@ -101,7 +104,7 @@ export async function loadFiles(files, host) {
   if (pending) await Promise.race([idle, new Promise((r) => setTimeout(r, 30000))]);
   if (finish) await finish();
   setTimeout(() => blobs.forEach((u) => URL.revokeObjectURL(u)), 60000);
-  return { root, animations, path, fileName: main.name, format: ext.toUpperCase(), size: main.size, missing: [...missing], notes };
+  return { root, animations, path, fileName: main.name, format: ext.toUpperCase(), size: main.size, missing: [...missing], notes, female };
 }
 
 // The looks of a model's meshes: how many materials, which images, and the parts without a colour of their own.
@@ -185,6 +188,7 @@ export function describeSource(loaded) {
     fileName: loaded.fileName,
     path: loaded.path || "",
     format: loaded.format,
+    female: loaded.female,
     size: loaded.size,
     missing: loaded.missing,
     animations: loaded.animations,

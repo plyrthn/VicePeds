@@ -228,6 +228,7 @@
     <h1><img src="art/logo.png" alt="">VicePeds</h1>
     <div class="steps" id="steps"><span data-step="load">Load</span><span data-step="map">Map bones</span><span data-step="fit">Check fit</span><span data-step="game">Install</span></div>
     <label>Game skeleton <select id="target" autocomplete="off"></select></label>
+    <label title="Painted into the textures: the game has one material for every custom character">Look <select id="look" autocomplete="off"></select></label>
     <label>Height
       <select id="heightMode" autocomplete="off">
         <option value="model">The model's own</option>
@@ -246,7 +247,7 @@
   <aside id="left">
     <h2>Model</h2>
     <div id="drop"><b>Drop a character here</b>OBJ, FBX, GLB, Blender and more, rigged or not.<br>Textures and materials in its folder are found by themselves.</div>
-    <input id="fileInput" type="file" multiple class="hidden" accept=".fbx,.glb,.gltf,.vrm,.obj,.mtl,.dae,.stl,.ply,.3ds,.usdz,.blend,.png,.jpg,.jpeg,.tga,.tif,.tiff,.bin,.webp,.bmp">
+    <input id="fileInput" type="file" multiple class="hidden" accept=".fbx,.glb,.gltf,.vrm,.obj,.mtl,.dae,.stl,.ply,.3ds,.usdz,.blend,.unitypackage,.png,.jpg,.jpeg,.tga,.tif,.tiff,.bin,.webp,.bmp">
     <div id="fileName"></div>
     <h2>Checks</h2>
     <ul id="checks" class="list"><li class="info">Nothing loaded yet</li></ul>
@@ -324,7 +325,7 @@
       <div class="row"><button id="placeUndo" title="Ctrl+Z">Undo</button><button id="placeReset">Reset joint</button><button id="placeResetAll">Reset all</button></div>
     </div>
     <div class="labels" id="labels"><span>Original</span><span>Fitted to the game skeleton</span></div>
-    <div id="empty"><b>Drop in a character</b><p>An .obj, .fbx, .glb, .blend or other 3D model, rigged or not. Or press <kbd>O</kbd> to pick one.</p></div>
+    <div id="empty"><b>Drop in a character</b><p>An .obj, .fbx, .glb, .blend, .unitypackage or other 3D model, rigged or not. Or press <kbd>O</kbd> to pick one.</p></div>
   </section>
 
   <aside id="right">
@@ -395,6 +396,8 @@
   <label id="gameBodyRow" class="check"><input id="gameBody" type="checkbox" checked> <span><b>Collision that fits the model</b><br>A
     small model gets a small body to hit and to fit through gaps, and a giant a big one. Off: the game character's own size. Needs
     the model's own proportions.</span></label>
+  <label class="check"><input id="gameJiggle" type="checkbox"> <span><b>Jiggle</b><br>For a new woman's character: breasts, seat and
+    loose hair swing. Writes a .rig file beside the character.</span></label>
   <p id="gameNewRow" class="small"><b>Install</b> puts the character in Jason's or Lucia's place; the other one keeps the character they have. <b>Save as new character</b> makes a new person
     instead: a file in the game's Custom Characters folder, which the game loads when it starts. Nobody is replaced, you can have
     many, and the two options above don't matter: a new character always keeps the model's own proportions. The game skeleton

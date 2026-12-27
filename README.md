@@ -1,3 +1,20 @@
+## Added in this fork
+
+Build from source to get these: there is no release yet, and **none has been tried in the game yet**.
+
+| What | Where | Known bug it helps |
+| --- | --- | --- |
+| Open a VRChat `.unitypackage` directly, picking the female skeleton if it has breast bones ([details](tools/unity/README.md)) | Importer | |
+| Shader looks painted into the textures: from the package's lilToon or Poiyomi settings, toon, shine, latex, metal, flat | Importer, **Look** | |
+| Jiggle for a new woman's character (opt in) | Importer, **Jiggle** | |
+| Higher triangle limit, cut further only when the points don't fit | Importer | #12 |
+| **Play as** rows at the top of the menu | F3 | |
+| Jiggle, blink and microphone mouth from a `.rig` file beside the character (blink and mouth shapes are not generated yet) | F3, **Character extras** | |
+| Skip autosaves while you are another character (off by default) | F3, **Character extras** | #8 |
+| Shine (metal and roughness) maps in `.character` files | Loader | |
+
+---
+
 ## I am passing the Torch onto anyone willing to Fork this Repo and keep updating it
 
 I'm a shift worker, 12 hours a day, 5 days a week, and I'm not able to balance work, life and figuring out how to fix

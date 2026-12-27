@@ -178,7 +178,7 @@ def pack_images(names, cid, images):
     return {k: image(at(done, UI), key) for k, key in keys.items()}
 
 
-def make(source, name, out):
+def make(source, name, out, jiggle=False):
     from PIL import Image
     missing = install.problems()
     if missing:
@@ -209,6 +209,12 @@ def make(source, name, out):
             mod, images, _ = from_archives(root, names)
             height = entry.get("height")
         else:
+            rig = None
+            if jiggle and kind == "female":
+                import jiggle as jig
+                rig = os.path.join(BUILD, "jiggle.rig")
+                jig.apply(source, os.path.join(BUILD, "jiggle.glb"), rig)
+                source = os.path.join(BUILD, "jiggle.glb")
             mod, images, height, kind = from_glb(source)
 
         say(step="pack", text="Packing the character")
@@ -256,6 +262,8 @@ def make(source, name, out):
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
         shutil.copyfile(tmp, out + ".part")
         os.replace(out + ".part", out)
+        if source not in ("installed", "shelf") and rig:
+            shutil.copyfile(rig, os.path.splitext(out)[0] + ".rig")
         return {"file": os.path.abspath(out), "id": cid, "name": name, "body": kind, "key": f"{name64(ped):016x}", "size": os.path.getsize(out)}
     finally:
         try:
@@ -338,6 +346,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--to-game", action="store_true")
     ap.add_argument("--replace", action="store_true")
+    ap.add_argument("--jiggle", action="store_true", help="breasts, seat and hair swing (a woman's only)")
     ap.add_argument("--folder")
     a = ap.parse_args()
     if bool(a.glb) + a.installed + a.shelf != 1:
@@ -363,7 +372,7 @@ def main():
         out = place(name, a.replace) if a.to_game else a.out
         if not out:
             return 1
-        done = make("installed" if a.installed else "shelf" if a.shelf else a.glb, name, out)
+        done = make("installed" if a.installed else "shelf" if a.shelf else a.glb, name, out, a.jiggle)
         if a.to_game:
             done.update(in_game=bool(MODS), loader=bool(MODS) and place_loader(), running=install.running())
         say(done="character", **done)

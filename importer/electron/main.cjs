@@ -126,7 +126,7 @@ function runInstall(args, onStep, script = INSTALL) {
   });
 }
 
-async function game(sender, { action, name, bytes, own, body, replace, slot }) {
+async function game(sender, { action, name, bytes, own, body, replace, slot, jiggle }) {
   if (!["status", "install", "normal", "swap", "character"].includes(action)) return { error: "Unknown action" };
   if (action === "status") return runInstall(["status"], () => {});
   if (busy) return { error: "Another install is still running." };
@@ -144,7 +144,7 @@ async function game(sender, { action, name, bytes, own, body, replace, slot }) {
       if (action === "character") {
         const to = settings.get().folder;
         if (to && !settings.isFolder(to)) return { error: `The folder for characters isn't there: ${to}. Choose another one in Settings.` };
-        args.push("--to-game", ...(to ? [`--folder=${to}`] : []), ...(replace === true ? ["--replace"] : []));
+        args.push("--to-game", ...(to ? [`--folder=${to}`] : []), ...(replace === true ? ["--replace"] : []), ...(jiggle === true ? ["--jiggle"] : []));
       }
       else {
         args.push(...place);
@@ -248,7 +248,7 @@ const picker = (sender) => async (title, name, extension, defaultPath) => {
 // or to what went wrong.
 function runBlender(blender, from, script, args, folder, tell) {
   return new Promise((resolve) => {
-    const child = spawn(blender, ["-b", "--factory-startup", "--disable-autoexec", from, "-P", script, "--", ...args], { windowsHide: true, cwd: folder });
+    const child = spawn(blender, ["-b", "--factory-startup", "--disable-autoexec", ...(from ? [from] : []), "-P", script, "--", ...args], { windowsHide: true, cwd: folder });
     fixing = child;
     let rest = "", said = "", why = "";
     const timer = setTimeout(() => ((why = "It took longer than 15 minutes, so it was stopped."), child.kill()), 15 * 60000);
@@ -273,11 +273,33 @@ function runBlender(blender, from, script, args, folder, tell) {
   });
 }
 
-// A .blend file as a .glb: { bytes } or { error }.
+const OPEN_UNITY = path.join(__dirname, "..", "..", "tools", "unity", "build_glb.py");
+const UNITY_LIST = path.join(__dirname, "..", "..", "tools", "unity", "package.py");
+// A package with several avatars: the likeliest ones as buttons.
+async function chooseAvatar(sender, avatars) {
+  const shown = avatars.slice(0, 8);
+  const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(sender), {
+    message: "Which avatar in this package?",
+    detail: shown.map((a, i) => `${i + 1}. ${a.path}`).join("\n"),
+    buttons: [...shown.map((a, i) => `${i + 1}. ${path.basename(a.path)}`), "Cancel"],
+    cancelId: shown.length,
+  });
+  return shown[response]?.guid || null;
+}
+
+// A .blend file or a .unitypackage as a .glb: { bytes, notes } or { error }.
 const OPEN_BLEND = path.join(__dirname, "..", "..", "tools", "blender", "open_blend.py");
 async function openBlend(sender, from) {
   if (fixing) return { error: "Blender is already working on a model." };
-  if (typeof from !== "string" || !/\.blend$/i.test(from) || !fs.existsSync(from)) return { error: "that .blend file isn't there" };
+  if (typeof from !== "string" || !/\.(blend|unitypackage)$/i.test(from) || !fs.existsSync(from)) return { error: "that file isn't there" };
+  const unity = /\.unitypackage$/i.test(from);
+  let avatar = null;
+  if (unity) {
+    const { avatars, error } = await runInstall(["--list", path.resolve(from)], () => {}, UNITY_LIST);
+    if (error) return { error };
+    avatar = avatars.length > 1 ? await chooseAvatar(sender, avatars) : avatars[0].guid;
+    if (!avatar) return { canceled: true };
+  }
   const { blender, error } = await askBlender(picker(sender));
   if (error) return { error };
   if (fixing) return { error: "Blender is already working on a model." };
@@ -286,9 +308,14 @@ async function openBlend(sender, from) {
   try {
     folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), "characterswap-blend-"));
     const out = path.join(folder, "model.glb");
-    const end = await runBlender(blender, path.resolve(from), OPEN_BLEND, [out], folder, (text) => sender.isDestroyed() || sender.send("fix-step", text));
+    const tell = (text) => sender.isDestroyed() || sender.send("fix-step", text);
+    const end = unity
+      ? await runBlender(blender, null, OPEN_UNITY, [path.resolve(from), out, avatar], folder, tell)
+      : await runBlender(blender, path.resolve(from), OPEN_BLEND, [out], folder, tell);
     if (end || !fs.existsSync(out)) return { error: end || "Blender couldn't open that file." };
-    return { bytes: await fs.promises.readFile(out) };
+    const report = unity && fs.existsSync(out + ".json") ? JSON.parse(await fs.promises.readFile(out + ".json", "utf8")) : null;
+    const notes = report ? report.warnings.slice(0, 8).map((text) => ({ level: "warn", text })) : [];
+    return { bytes: await fs.promises.readFile(out), notes, female: report?.female };
   } catch (e) {
     return { error: e.message };
   } finally {

@@ -1,0 +1,28 @@
+# Opening a VRChat .unitypackage
+
+Drop the package on the importer. Unity isn't needed; Blender is.
+
+In Unity: right-click the avatar's prefab, Export Package, keep "Include dependencies" ticked.
+
+What is taken from the package:
+
+- the prefab (or scene) with a VRC Avatar Descriptor. With several, the importer asks which one.
+- variants and nested prefabs: what is shown or hidden, removed parts, material swaps, blend shape weights
+- materials by name when a slot is empty
+- clothes with a skeleton of their own, merged by bone name the way Modular Avatar does it
+- the humanoid bone mapping set up in Unity
+- lilToon / Poiyomi shadow colour, matcap and glow, for the importer's "Look: From its shader"
+
+Left out, with a note under Check fit:
+
+- props held by constraints
+- see-through layers over the eyes (the game draws everything solid)
+- models that aren't FBX
+
+Not carried over: animations, toggles, menus, contacts, PhysBones, visemes and blinking. VRCFury and other
+build-time tools only run inside Unity, so what they add isn't there. For those, bake the avatar in Unity first.
+
+Limits: assets must be saved as text (Unity's default), and locked shaders lose their settings' names.
+Check that you are allowed to use the avatar in a game.
+
+`python test_package.py` checks the reader.

@@ -13,6 +13,7 @@ import { rigPanel } from "./rigpanel.js";
 import { texturePanel } from "./texturepanel.js";
 import { isPicture } from "./materials.js";
 import { EXPORTERS } from "./exporters/index.js";
+import { LOOKS, applyShader } from "./shaders.js";
 import { settingsWindow, keepButton, remembered } from "./settings.js";
 
 const host = window.csHost || null;
@@ -98,6 +99,20 @@ $("target").onchange = () => {
   viewer.setGameSkeleton(state.target);
   if (state.src) list($("checks"), checkSource(state.src, state.target));
   refit();
+};
+for (const l of LOOKS) $("look").add(new Option(l.label, l.id));
+$("look").onchange = async () => {
+  if (!state.src) return;
+  status("Painting the look…");
+  try {
+    await applyShader(viewer.renderer, state.src.meshes, $("look").value);
+    viewer.setOriginal(state.src.norm);
+    refit();
+    status("Look changed. Export or install to keep it.", false, true);
+  } catch (e) {
+    console.error(e);
+    status(`The look couldn't be painted: ${e.message}`, true);
+  }
 };
 $("heightMode").onchange = () => {
   const custom = $("heightMode").value === "custom";
@@ -485,6 +500,14 @@ function setSource(src, sameLook) {
   if (state.src && sameLook) state.src.norm.traverse((o) => o.geometry?.dispose());
   else if (state.src) disposeObject(state.src.norm, true);
   state.src = src;
+  if (!sameLook) $("look").value = "plain";
+  if (!sameLook && src.female !== undefined) {
+    // a package says which it is; the skeleton picker follows
+    $("target").value = src.female ? "female" : "male";
+    state.target = TARGETS[$("target").value];
+    viewer.setFloor(state.target.feetY);
+    viewer.setGameSkeleton(state.target);
+  }
   viewer.setOriginal(src.norm);
   $("empty").classList.add("hidden");
   $("fileName").textContent = src.fileName;
@@ -998,7 +1021,7 @@ async function runGame(action, start) {
       gameStep("export");
       bytes = await exportBytes(EXPORTERS[0]);
     }
-    r = await host.game(action, gameName(), bytes, { own: $("gameOwn").checked, body: $("gameBody").checked, replace, slot: gameSlot() });
+    r = await host.game(action, gameName(), bytes, { own: $("gameOwn").checked, body: $("gameBody").checked, replace, slot: gameSlot(), jiggle: $("gameJiggle").checked });
   } catch (e) {
     console.error(e);
     r = { error: e.message };
