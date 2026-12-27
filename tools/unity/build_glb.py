@@ -699,7 +699,10 @@ def build(source, out, want, folder, parts=()):
             continue
         set_shapes(obj, r["weights"], face)
         hidden, shapes = set(), {}
+        filled = {p.material_index for p in obj.data.polygons}
         for i, slot in enumerate(obj.material_slots):
+            if i not in filled:
+                continue  # an empty slot: nothing to colour, nothing to warn about
             own = slot.material.name.split(".00")[0] if slot.material else ""
             want = r["materials"][i] if i < len(r["materials"]) else None
             if want not in assets:

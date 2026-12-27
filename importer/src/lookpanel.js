@@ -7,11 +7,13 @@ const $ = (id) => document.getElementById(id);
 // ctx: { viewer, source(), status(text, isError), changed(), opened() }
 export function lookPanel(ctx) {
   const choices = new Map(); // material -> look id, only where it differs from the one for all
+  const added = new Map(); // matcaps the user loaded: name -> picture
+  const caps = () => new Map([...matcapsOf(ctx.source()?.meshes || []), ...added]);
   let all = "plain", busy = false, chosen = null;
 
   const options = (select, now) => {
     for (const l of LOOKS) select.add(new Option(l.label, l.id));
-    for (const name of matcapsOf(ctx.source()?.meshes || []).keys()) select.add(new Option(`Matcap: ${name}`, `cap:${name}`));
+    for (const name of caps().keys()) select.add(new Option(`Matcap: ${name}`, `cap:${name}`));
     select.value = now;
   };
 
@@ -30,6 +32,20 @@ export function lookPanel(ctx) {
     top.length = 0;
     options(top, all);
     top.disabled = busy;
+    $("lookBalls").replaceChildren(
+      ...[...caps()].map(([name, url]) => {
+        const ball = document.createElement("img");
+        ball.src = url;
+        ball.title = name;
+        ball.onclick = () => {
+          if (busy) return;
+          if (!chosen) return panel.all(`cap:${name}`);
+          choices.set(chosen, `cap:${name}`);
+          paint(chosen);
+        };
+        return ball;
+      }),
+    );
     $("lookParts").replaceChildren(
       ...materialsOf(ctx.source()?.meshes || []).map((material) => {
         const row = document.createElement("div"), label = document.createElement("span"), select = document.createElement("select");
@@ -42,6 +58,11 @@ export function lookPanel(ctx) {
           paint(material);
         };
         row.append(thumb(material), label, select);
+        row.onclick = (e) => {
+          if (e.target === select) return;
+          chosen = chosen === material ? null : material;
+          show();
+        };
         return row;
       }),
     );
@@ -55,7 +76,7 @@ export function lookPanel(ctx) {
     show();
     ctx.status("Painting the look…");
     try {
-      await applyShader(ctx.viewer.renderer, src.meshes, all, choices, only);
+      await applyShader(ctx.viewer.renderer, src.meshes, all, choices, only, added);
       ctx.changed();
       ctx.status("Look changed. Export or install to keep it.");
     } catch (e) {
@@ -85,6 +106,19 @@ export function lookPanel(ctx) {
     toggle() {
       if (!$("lookPanel").classList.toggle("hidden")) ctx.opened(), show();
     },
+  };
+  $("lookAdd").onclick = () => $("lookFiles").click();
+  $("lookFiles").onchange = async () => {
+    for (const file of $("lookFiles").files) {
+      const url = await new Promise((done) => {
+        const reader = new FileReader();
+        reader.onload = () => done(reader.result);
+        reader.readAsDataURL(file);
+      });
+      added.set(file.name.replace(/\.[^.]+$/, ""), url);
+    }
+    $("lookFiles").value = "";
+    show();
   };
   $("looks").onclick = panel.toggle;
   $("lookClose").onclick = panel.close;

@@ -106,13 +106,13 @@ function plainPicture(color) {
 }
 
 // ID: the look for everything. CHOICES: material -> its own look id, or "cap:<matcap name>". ONLY: repaint just this one.
-export async function applyShader(renderer, meshes, id, choices = new Map(), only = null) {
+export async function applyShader(renderer, meshes, id, choices = new Map(), only = null, added = new Map()) {
   const users = new Map(); // material -> [{ mesh, group }]
   for (const mesh of meshes) {
     const list = [].concat(mesh.material);
     list.forEach((m, i) => m && (users.get(m) || users.set(m, []).get(m)).push({ mesh, group: list.length > 1 ? i : -1 }));
   }
-  const caps = matcapsOf(meshes);
+  const caps = new Map([...matcapsOf(meshes), ...added]);
   const scene = new THREE.Scene(), camera = new THREE.Camera();
   for (const [material, parts] of users) {
     if (only && material !== only) continue;
