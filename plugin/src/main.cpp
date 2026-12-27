@@ -837,7 +837,7 @@ void characterTick() {
     if (other && !meta.empty()) restoreRig();
 }
 
-// The top of the menu: a row for every custom character, and the way back.
+// The top of the menu: a row for every custom character.
 void addPlayRows(Page& p) {
     for (const custom::Loaded& c : g_characters) {
         Item it{"Play as " + c.name, [c] {
@@ -847,7 +847,6 @@ void addPlayRows(Page& p) {
         it.model = c.key;
         p.items.push_back(std::move(it));
     }
-    if (swap::isChanged()) p.items.push_back({"Back to my own character", [] { backHome(); }});
 }
 
 void buildExtras(Page& p) {

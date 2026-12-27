@@ -15,6 +15,9 @@ void write(const std::wstring& path, const std::string& text) {
     if (_wfopen_s(&f, path.c_str(), L"wb") == 0) fwrite(text.data(), 1, text.size(), f), fclose(f);
 }
 void keys(std::initializer_list<DWORD> list) { for (DWORD k : list) fake::press(k); }
+void down(int n) { while (n--) fake::press(VK_DOWN); }
+// The main page starts with a "Play as" row for each of the three characters list.txt names below.
+constexpr int kPlayRows = 3;
 // Where the preview's frame has him: the heights on screen (0 top, 1 bottom) of his head and his feet, straight up from AT.
 bool framed(uint64_t model, float height, float* head, float* feet, float* across) {
     Vector3 at, cam, to;
@@ -37,7 +40,9 @@ bool framed(uint64_t model, float height, float* head, float* feet, float* acros
 int seePreview(const wchar_t* asi) {
     if (!LoadLibraryW(asi)) return 4;
     fake::frames(20);
-    keys({VK_F3, VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN});
+    keys({VK_F3});
+    down(6 + kPlayRows);
+    keys({VK_RETURN});
     const struct { uint64_t model; float height; const char* name; } who[] = {{optimus, 9.15f, "Optimus Prime"}, {spider, 1.92f, "Spider-Man"}};
     for (const auto& w : who) {
         fake::frames(300);
@@ -239,7 +244,9 @@ int wmain(int argc, wchar_t** argv) {
     const float plain = std::sqrt(10.f);  // the pretend game's camera, from him
     check(s.camera && std::fabs(s.cameraOff / plain - 1.916f / 1.83f) < .02f, "camera fits the installed model in Jason's place");
 
-    keys({VK_F3, VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN});  // the seventh choice is Custom Characters, under the search
+    keys({VK_F3});  // Custom Characters is the seventh choice below the Play as rows
+    down(6 + kPlayRows);
+    keys({VK_RETURN});
     check(!fake::now().camera, "the plugin's camera rests while the menu is open");
     check(fake::shows("Nobody") && fake::shows("9.15 m"), "the page lists them");
     keys({VK_RETURN});
@@ -267,7 +274,8 @@ int wmain(int argc, wchar_t** argv) {
     keys({VK_F3});
     check(fake::shows("You are Optimus Prime"), "the main page knows his name");
     for (int i = 0; i < 3; i++) fake::press(VK_HOME);
-    keys({VK_DOWN, VK_DOWN, VK_RETURN});
+    down(2 + kPlayRows);
+    keys({VK_RETURN});
     check(fake::said("Optimus Prime is always on the Custom Characters page"), "My list sends you to his page");
     keys({VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN});
     keys({VK_DOWN, VK_RETURN});
@@ -349,7 +357,7 @@ int wmain(int argc, wchar_t** argv) {
     check(fake::where("Close after picking", &mx, &my) == false, "(Settings isn't shown here)");
     keys({VK_ESCAPE, VK_ESCAPE});
     check(fake::shows("Search characters"), "Esc again goes back to the main page, the search at its top");
-    keys({VK_END, VK_RETURN});  // Settings
+    keys({VK_END, VK_UP, VK_RETURN});  // Settings, above Character extras
     check(fake::where("Close after picking", &mx, &my), "Settings has Close after picking");
     fake::mouse(mx + .02f, my, 0, 1);
     fake::mouse(mx + .02f, my, 0, 0);
@@ -362,7 +370,9 @@ int wmain(int argc, wchar_t** argv) {
     s = fake::now();
     check(s.model == lucia && fake::said("You are now Lucia"), "picking a result: you are Lucia");
     check(!fake::shows("Search characters") && !fake::shows("Type a name") && !fake::shows("lusia"), "and the menu closed by itself");
-    keys({VK_F3, VK_HOME, VK_DOWN, VK_RETURN});  // the main page: Back to my own character
+    keys({VK_F3, VK_HOME});  // the main page: Back to my own character
+    down(1 + kPlayRows);
+    keys({VK_RETURN});
     check(fake::now().model == jason && !fake::shows("Search characters"), "Back to my own character closes it too");
     switchAndSaves();
     for (const wchar_t* f : {L"VicePeds.ini", L"VicePeds.camera", L"rpf\\packs.rpf", L"Custom Characters\\loader\\list.txt",
