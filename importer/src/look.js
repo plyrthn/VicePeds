@@ -82,8 +82,9 @@ export function gameMaterial(m, meshName) {
     map: m.map || null,
     normalMap: bumpy ? m.normalMap : null,
     side: m.side ?? THREE.FrontSide,
-    roughness: 0.8,
-    metalness: 0,
+    // the surface picked in the Looks panel, which goes into the game's shine image
+    roughness: m.userData?.surface?.[1] ?? 0.8,
+    metalness: m.userData?.surface?.[0] ?? 0,
   });
   if (bumpy) s.normalScale.set(Math.sign(m.normalScale?.x) || 1, (Math.sign(m.normalScale?.y) || 1) * (way > 0 ? -1 : 1));
   s.visible = m.visible !== false && !SKIP.test(meshName || "");

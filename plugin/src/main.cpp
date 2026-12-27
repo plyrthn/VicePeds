@@ -826,6 +826,20 @@ void buildExtras(Page& p) {
                            saveValue(L"character", L"jiggle", std::to_wstring(rig::settings.jiggle));
                        },
                        -1, "", std::to_string(rig::settings.jiggle) + "%"});
+    // each click steps 25% up and wraps round, as strength does
+    const auto tuner = [&p](std::string name, int* value, const std::wstring& key, const char* hint) {
+        p.items.push_back({std::move(name), [value, key] {
+                               *value = *value >= 250 ? 25 : *value + 25;
+                               saveValue(L"character", key.c_str(), std::to_wstring(*value));
+                           },
+                           -1, hint, std::to_string(*value) + "%"});
+    };
+    for (int i = 0; i < 3; ++i) {
+        if (!rig::swings(i)) continue;
+        const std::string part = rig::kJiggleParts[i];
+        tuner(part + " bounce", &rig::settings.bounce[i], L"bounce" + std::to_wstring(i), "Higher bounces on for longer");
+        tuner(part + " firmness", &rig::settings.firm[i], L"firm" + std::to_wstring(i), "Higher moves tighter and quicker");
+    }
     p.items.push_back({"Microphone mouth", [] {
                            rig::settings.mic = !rig::settings.mic;
                            saveValue(L"character", L"mic", rig::settings.mic ? L"1" : L"0");
@@ -850,6 +864,10 @@ void loadExtras() {
     rig::settings.on = read(L"rig", 1) != 0;
     rig::settings.jiggle = std::clamp(read(L"jiggle", 100), 0, 200);
     rig::settings.mic = read(L"mic", 0) != 0;
+    for (int i = 0; i < 3; ++i) {
+        rig::settings.bounce[i] = std::clamp(read((L"bounce" + std::to_wstring(i)).c_str(), 100), 25, 250);
+        rig::settings.firm[i] = std::clamp(read((L"firm" + std::to_wstring(i)).c_str(), 100), 25, 250);
+    }
     saves::skipAutosaves = read(L"skip_autosaves", 0) != 0;
 }
 

@@ -19,6 +19,11 @@ Settings settings;
 
 namespace {
 
+int partOf(const std::string& bone) {
+    if (bone.find("Breast") != std::string::npos) return 0;
+    return bone.find("Waist") != std::string::npos ? 1 : 2;
+}
+
 using rigfile::Vec;
 
 Vec operator+(Vec a, Vec b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -149,6 +154,16 @@ void release() {
     g_ped = Ped{};
 }
 
+}  // namespace
+
+bool swings(int part) {
+    for (const rigfile::Spring& s : g_rig.springs)
+        if (partOf(s.bone) == part) return true;
+    return false;
+}
+
+namespace {
+
 void load(const std::wstring& path) {
     release();
     g_path = path;
@@ -215,9 +230,14 @@ void jiggle(Ped ped, float dt) {
         Vec push = dt > 1e-4f ? (m.vt - was) * (1 / dt) : Vec{};
         const float hard = len(push);
         if (hard > 25) push = push * (25 / hard);
+        const int part = partOf(s.bone);
+        const float firm = settings.firm[part] / 100.0f;
+        const float stiff = s.stiff * firm;
+        // damping follows the stiffness, so firmness alone doesn't change how long it bounces
+        const float damp = s.damp * std::sqrt(firm) * 100.0f / settings.bounce[part];
         for (int i = 0; i < 4; ++i) {
             const float h = dt / 4;
-            const Vec accel = m.p * -s.stiff - m.v * s.damp - push + Vec{0, 0, -s.gravity};
+            const Vec accel = m.p * -stiff - m.v * damp - push + Vec{0, 0, -s.gravity};
             m.v = m.v + accel * h;
             m.p = m.p + m.v * h;
         }

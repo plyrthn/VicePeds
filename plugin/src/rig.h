@@ -10,11 +10,17 @@ namespace rig {
 
 struct Settings {
     int jiggle = 100;  // spring strength, percent
+    // by part (kJiggleParts), percent of what the .rig says
+    int bounce[3] = {100, 100, 100};
+    int firm[3] = {100, 100, 100};
     bool on = true;
     bool mic = false;
     int hold = 0;  // a face shape held for checking (1-based), 0: none
 };
 extern Settings settings;
+inline constexpr const char* kJiggleParts[3] = {"Breast", "Butt", "Hair"};
+// Whether the current character has springs for that part.
+bool swings(int part);
 
 // Every frame. PATH: the .rig of the character the player is, empty when the player is not one with a rig.
 void tick(const std::wstring& path);
