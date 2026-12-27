@@ -91,9 +91,21 @@ def anchor_line(rest, name):
     return f"anchor {name} {a} {b} {c} {fmt(rest[a][0] + rest[b][0] + rest[c][0])} {fmt([x for v in game for x in v])}"
 
 
+def tune(stiff, damp, gravity, said):
+    """One spring's numbers: ours, moved by how far the avatar's PhysBone is from VRChat's defaults (pull, spring and
+    stiffness 0.2, gravity and immobile 0). Returns "stiffness damping gravity" and how much of the swing to show."""
+    said = said or {}
+    pull, bounce, stiffness = said.get("pull", 0.2), said.get("spring", 0.2), said.get("stiffness", 0.2)
+    k = min(450.0, max(40.0, stiff * (0.5 + 2.5 * pull) * (1 + 0.5 * (stiffness - 0.2))))
+    ratio = min(0.8, max(0.25, damp / (2 * math.sqrt(stiff)) + 0.6 * (0.2 - bounce)))  # low: bounces on and on
+    g = min(8.0, max(-4.0, gravity + 6 * said.get("gravity", 0.0)))
+    return f"{k:.0f} {2 * ratio * math.sqrt(k):.0f} {g:.1f}", 1 - 0.7 * said.get("immobile", 0.0)
+
+
 def apply(source, out_glb, out_rig):
     glb = Glb(source)
     doc, data = glb.json, bytearray(glb.bin)
+    said = next((m["extras"]["jiggle"] for m in doc.get("materials", []) if "jiggle" in m.get("extras", {})), {})
     rest = rest_positions(glb)
     need = [b for a in ANCHORS.values() for b in a] + ["PH_L_Breast", "PH_R_Breast", "PH_CarriableWaist"]
     missing = [b for b in need if b not in rest]
@@ -157,14 +169,17 @@ def apply(source, out_glb, out_rig):
     for bone, side, centre, *_ in spots:
         if bone == "PH_CarriableWaist":
             continue
-        lines.append(f"spring {bone} chest {fmt(centre)} 190 17 1.5 0.022 1.0")
+        numbers, shown = tune(190, 17, 1.5, said.get("breast"))
+        lines.append(f"spring {bone} chest {fmt(centre)} {numbers} 0.022 {shown:.2f}")
     seat = [c for b, _, c, *_ in spots if b == "PH_CarriableWaist"]
     if seat:
         middle = (0.0, sum(c[1] for c in seat) / len(seat), sum(c[2] for c in seat) / len(seat))
-        lines.append(f"spring PH_CarriableWaist hips {fmt(middle)} 240 20 1.0 0.018 1.0")
+        numbers, shown = tune(240, 20, 1.0, said.get("butt"))
+        lines.append(f"spring PH_CarriableWaist hips {fmt(middle)} {numbers} 0.018 {shown:.2f}")
     if any(hair for _, _, hair in prims):
         for side, bone in ((1, "EarRig_L_Side"), (-1, "EarRig_R_Side")):
-            lines.append(f"spring {bone} head {fmt((0.09 * side, head_y + 0.004, 0.03))} 90 12 1.5 0.035 1.0")
+            numbers, shown = tune(90, 12, 1.5, said.get("hair"))
+            lines.append(f"spring {bone} head {fmt((0.09 * side, head_y + 0.004, 0.03))} {numbers} 0.035 {shown:.2f}")
     with open(out_rig, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     return sum(1 for line in lines if line.startswith("spring"))

@@ -521,6 +521,23 @@ def set_shapes(obj, weights, face):
     obj.data.update()
 
 
+# which of the plugin's springs a PhysBone chain speaks for, by the name of its root bone
+JIGGLES = {"breast": re.compile(r"breast|boob|bust|oppai|\u80f8|\u4e73", re.I),
+           "butt": re.compile(r"(?<!\w)butt|glute|bum(?![a-z])|\u5c3b", re.I),
+           "hair": re.compile(r"hair|pony|ahoge|bangs|fringe|braid|\u9aea|\u9aee", re.I)}
+
+
+def jiggle_settings(swings):
+    """{"breast" | "butt" | "hair": the middle value of each PhysBone setting of the chains that belong there}."""
+    out = {}
+    for part, name in JIGGLES.items():
+        mine = [s for s in swings if name.search(s["root"])]
+        if mine:
+            keys = {k for s in mine for k in s if k != "root"}
+            out[part] = {k: sorted(s[k] for s in mine if k in s)[sum(k in s for s in mine) // 2] for k in keys}
+    return out
+
+
 def fits(other, main):
     """An outfit's skeleton shares the body's bones by name and place. A pet or a gadget may only share names."""
     shared = [(b, main.data.bones[b.name]) for b in other.data.bones if b.name in main.data.bones]
@@ -761,12 +778,17 @@ def build(source, out, want, folder, parts=()):
     for o in [o for o in bpy.data.objects if o not in wanted]:
         bpy.data.objects.remove(o, do_unlink=True)
 
+    swings = jiggle_settings(avatar["swings"])
+    if swings:
+        for m in made.values():  # on the materials, as those come through the importer into the game's build
+            if m:
+                m["jiggle"] = swings
     say("STEP", "Writing the model")
     bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_animations=False, export_morph=True, export_morph_normal=False,
                               export_image_format="AUTO", export_yup=True, export_extras=True)
     n = add_roles(out, roles)
     report = {"prefab": assets[guid]["path"], "avatars": [p for _, p in found], "meshes": sorted(o.name for o in keep),
-              "materials": sorted(m.name for m in made.values() if m), "humanoidBones": n, "warnings": pkg.warnings, "physbones": avatar["physbones"], "hidden": hidden_parts,
+              "materials": sorted(m.name for m in made.values() if m), "humanoidBones": n, "warnings": pkg.warnings, "physbones": avatar["physbones"], "jiggle": swings, "hidden": hidden_parts,
               # breast bones are how a package says it wants the woman's skeleton
               "female": bool(main and any(re.search(r"breast|boob|bust|oppai|\u80f8|\u4e73", bone.name, re.I) for bone in main.data.bones))}
     with open(out + ".json", "w", encoding="utf-8") as f:

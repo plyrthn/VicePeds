@@ -10,5 +10,14 @@ def main():
     print("ok")
 
 
+def test_tune():
+    assert J.tune(190, 17, 1.5, None) == ("190 17 1.5", 1.0)  # no PhysBone: our own numbers
+    assert J.tune(190, 17, 1.5, {"pull": 0.2, "spring": 0.2, "stiffness": 0.2, "gravity": 0.0})[0] == "190 17 1.5"
+    soft = J.tune(190, 17, 1.5, {"pull": 0.05, "spring": 0.7, "immobile": 0.5})
+    k, d, g = soft[0].split()
+    assert int(k) < 190 and int(d) < 17 and soft[1] == 0.65, soft
+
+
 if __name__ == "__main__":
+    test_tune()
     main()

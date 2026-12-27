@@ -461,7 +461,7 @@ class Package:
             link = next((bone for prop, bone in links.items() if set(up[root:]) & {prop} or up[root] in chain(prop)), None)
             return {"world": world_of(up[root:]), "link": link, "above": [objects[g]["data"].get("m_Name", "") for g in up[root + 1:-1]]}
 
-        renderers, descriptor, physbones = [], None, 0
+        renderers, descriptor, physbones, swings = [], None, 0, []
         for oid, o in objects.items():
             data = o["data"]
             if o["cls"] == BEHAVIOUR and "ViewPosition" in data and "lipSync" in data:
@@ -469,6 +469,13 @@ class Package:
             # a VRCPhysBone: the avatar has things that swing
             if o["cls"] == BEHAVIOUR and "pull" in data and "immobile" in data:
                 physbones += 1
+                own = data.get("m_GameObject", {}).get("fileID")
+                root = data.get("rootTransform")
+                at = objects.get(root.get("fileID") if isinstance(root, dict) else None, {}).get("data", {})
+                at = at.get("m_GameObject", {}).get("fileID") or own
+                if shown(own) and str(data.get("m_Enabled", 1)) != "0":
+                    swing = {k: float(data[k]) for k in ("pull", "spring", "stiffness", "gravity", "immobile") if isinstance(data.get(k), (int, float))}
+                    swings.append({"root": objects.get(at, {}).get("data", {}).get("m_Name", ""), **swing})
             if o["cls"] not in (SKINNED, MESHRENDERER):
                 continue
             go = data.get("m_GameObject", {}).get("fileID")
@@ -487,7 +494,7 @@ class Package:
             })
         if not descriptor:
             raise Unreadable("no VRChat avatar descriptor was found in that prefab")
-        return {"renderers": renderers, "descriptor": descriptor, "physbones": physbones}
+        return {"renderers": renderers, "descriptor": descriptor, "physbones": physbones, "swings": swings}
 
     # ---------- materials and model files ----------
     def material(self, guid):
