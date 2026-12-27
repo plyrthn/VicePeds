@@ -54,6 +54,19 @@ OUTFITS = "packs.rpf/packs/base/data/character_kits_streamed.rpf"  # one .zkit p
 FACE = ("_eyes", "_eyecap", "lashes", "brows", "beard", "hair", "piercing")
 
 
+MOST_POINTS = 32766  # in one character part
+
+
+def fit_part(body, hair, most, head):
+    """reduce.fit, asking for fewer triangles until the points fit too: how many a triangle limit leaves depends
+    on the model."""
+    c = reduce.fit(body, hair, most, writer.Character, head)
+    while len(c.positions) > MOST_POINTS and most > 1000:
+        most = most * MOST_POINTS // len(c.positions) * 98 // 100
+        c = reduce.fit(body, hair, most, writer.Character, head)
+    return c
+
+
 class Vicerpf:
     def __init__(self, exe, game):
         self.exe, self.game = exe, game
@@ -207,9 +220,9 @@ def main():
     ap.add_argument("--only", help="only meshes whose node name holds this text")
     ap.add_argument("--skip", default="eyelash,teeth,tongue", help="leave out meshes whose node name holds one of these, "
                     "comma separated (default: %(default)s)")
-    ap.add_argument("--triangles", type=int, nargs=3, metavar=("HI", "BASE", "LO"), default=(24000, 14000, 5000),
-                    help="the most triangles close up, at middle distance and far away (default: 24000 14000 5000); "
-                    "a lighter model is left as it is")
+    ap.add_argument("--triangles", type=int, nargs=3, metavar=("HI", "BASE", "LO"), default=(46000, 46000, 46000),
+                    help="the most triangles close up, at middle distance and far away (default: 46000 for each); "
+                    "a lighter model is left as it is, and one with too many points for a part is cut further")
     ap.add_argument("--all-pants", action=argparse.BooleanOptionalAction, default=None,
                     help="with --into jeans (the default there): every men's trousers and shorts item draws the carrier jeans")
     ap.add_argument("--textures", metavar="FOLDER", help="with --into jeans: what atlas.py wrote for the character. Its "
@@ -299,13 +312,13 @@ def main():
                     move_weights(part, into)
         head = writer.to_game(writer.mat_point((own if a.own_skeleton else rest)["SKEL_Head"], (0.0, 0.0, 0.0)))
         for level, most in zip(levels, a.triangles):
-            levels[level] = reduce.fit(body, hair, most, writer.Character, head)
+            levels[level] = fit_part(body, hair, most, head)
     if a.into == "head":  # its face data files are made for one vertex count
         ch = levels["+hi"]
         levels = dict.fromkeys(levels, ch)
     for level, c in levels.items():
         print(f"  {level or 'base'}: {len(c.positions):,} points, {len(c.triangles):,} triangles")
-        for have, most, unit in ((len(c.positions), 32766, "points"), (len(c.triangles), 65025, "triangles"), (len(c.bones), MOST_BONES, "bones")):
+        for have, most, unit in ((len(c.positions), MOST_POINTS, "points"), (len(c.triangles), 65025, "triangles"), (len(c.bones), MOST_BONES, "bones")):
             if have > most:  # the most in any of the game's own character parts (NOTES.md, size test)
                 raise SystemExit(f"The character has {have:,} {unit}, and the game's own characters stop at {most:,}. Try a simpler version of the model.")
     tall = [p[2] for p in levels["+hi"].positions]
