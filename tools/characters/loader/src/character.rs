@@ -30,12 +30,14 @@ pub struct Character {
     pub outfit: Vec<u8>,
     pub colour: Image,
     pub normal: Image,
+    pub shine: Option<Image>,
 }
 impl Character {
     pub fn ped(&self) -> String { format!("csw_{}_10", self.id) }
     pub fn piece(&self) -> String { format!("csw_{}_piece", self.id) }
     pub fn colour_name(&self) -> String { format!("csw_{}_colour", self.id) }
     pub fn normal_name(&self) -> String { format!("csw_{}_normal", self.id) }
+    pub fn shine_name(&self) -> Option<String> { self.shine.as_ref().map(|_| format!("csw_{}_shine", self.id)) }
     pub fn body_name(&self) -> String { body_name(&self.id, self.female) }
     /// The game's piece the model was built as, and whose place in the list of people a new one's is a copy of.
     pub fn like_piece(&self) -> &'static str { if self.female { crate::PIECE_WOMAN } else { crate::PIECE } }
@@ -97,8 +99,9 @@ pub fn read(exe: &Exe, path: &Path) -> Result<Character> {
     ensure!(female == (format == FORMAT_WOMAN), "its description doesn't match its format");
     let height = json["height"].as_f64().filter(|h| (0.05..=100.0).contains(h)).unwrap_or(0.0);
     let source = json["parts"]["source"].is_array();
+    let shine = if json["parts"]["shine"].is_array() { Some(Image::parse(&part("shine")?)?) } else { None };
     let c = Character { file, name, height, female, source, mean, model: part("model")?, body: part("body")?, outfit: part("outfit")?,
-        colour: Image::parse(&part("colour")?)?, normal: Image::parse(&part("normal")?)?, id };
+        colour: Image::parse(&part("colour")?)?, normal: Image::parse(&part("normal")?)?, shine, id };
     let p = c.piece();
     archive(exe, &c.model, &[(p.clone(), "zdd"), (format!("{p}+hi"), "zdd"), (format!("{p}+lo"), "zdd")]).context("its model")?;
     archive(exe, &c.body, &[(c.body_name(), "zft")]).context("its skeleton")?;

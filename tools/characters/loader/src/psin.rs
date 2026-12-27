@@ -262,14 +262,14 @@ pub fn pieces(src: &[u8], new: &[(String, &str)]) -> Result<Vec<u8>> {
     assemble(src, vec![(0x101, t), (types[0], items), (types[1], words)], &[(0, g, new.len() as u32, 1)])
 }
 /// Images: NEW [(colour's name, normal's name, average colour)], copies of the entries COLOUR and NORMAL.
-pub fn images(src: &[u8], colour: u64, normal: u64, new: &[(String, String, [u8; 3])]) -> Result<Vec<u8>> {
+pub fn images(src: &[u8], colour: u64, normal: u64, new: &[(String, String, [u8; 3], Option<String>)]) -> Result<Vec<u8>> {
     let p = Parts::new(src)?;
     let (mut blob, mut maps) = (Vec::new(), Vec::new());
     for (m, old) in [(1usize, colour), (2, normal)] {
         let like = p.get(m, 0x60, old)?;
         ensure!([0x10, 0x30, 0x48].iter().all(|&o| r64(&like, o).ok() == Some(0)), "the game's own image isn't as expected");
         let mut es = BTreeMap::new();
-        for (c, n, mean) in new {
+        for (c, n, mean, _) in new {
             let key = name64(if m == 1 { c } else { n });
             let mut e = like.clone();
             w64(&mut e, 0, key);
@@ -281,5 +281,26 @@ pub fn images(src: &[u8], colour: u64, normal: u64, new: &[(String, String, [u8;
         maps.push((m, g, es.len() as u32, 1 | (blob.len() as u64) << 20));
         blob.extend(t);
     }
-    assemble(src, vec![(0x101, blob)], &maps)
+    // shine images are map 3: each record points at (type, name) in a second block
+    let shines: Vec<u64> = new.iter().filter_map(|x| x.3.as_deref()).map(name64).collect();
+    let mut blocks = Vec::new();
+    if !shines.is_empty() {
+        let like = p.get(3, 0x60, u64::from_le_bytes([0x77, 0x08, 0xae, 0xf2, 0x61, 0x89, 0x0b, 0xf9]))?;
+        let (mut es, mut refs) = (BTreeMap::new(), Vec::new());
+        for (i, &key) in shines.iter().enumerate() {
+            let mut e = like.clone();
+            w64(&mut e, 0, key);
+            w64(&mut e, 0x20, key);
+            w64(&mut e, 0x48, 2 | (i as u64 * 16) << 20);
+            es.insert(key, e);
+            refs.extend(0x179E_B44Au64.to_le_bytes());
+            refs.extend(key.to_le_bytes());
+        }
+        let (g, t) = groups(&es, 0x60)?;
+        maps.push((3, g, es.len() as u32, 1 | (blob.len() as u64) << 20));
+        blob.extend(t);
+        blocks.push((0x103, refs));
+    }
+    blocks.insert(0, (0x101, blob));
+    assemble(src, blocks, &maps)
 }

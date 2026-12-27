@@ -154,7 +154,7 @@ fn build(exe: &Exe, at: &Place, list: &[Character], to: &Path) -> Result<()> {
     let people = psin::new_people(&people, &list.iter().map(|c| (c.ped(), c.body_name(), c.like_person())).collect::<Vec<_>>())?;
     let pieces = psin::pieces(&cat(exe, &game, "packs/base/models/metapeds_player.zmt")?, &list.iter().map(|c| (c.piece(), c.like_piece())).collect::<Vec<_>>())?;
     let images = psin::images(&cat(exe, &game, "packs/base/models/metaped_textures_g.zmt")?, COLOUR, NORMAL,
-        &list.iter().map(|c| (c.colour_name(), c.normal_name(), c.mean)).collect::<Vec<_>>())?;
+        &list.iter().map(|c| (c.colour_name(), c.normal_name(), c.mean, c.shine_name())).collect::<Vec<_>>())?;
 
     let under = open(exe, &at.under(COMMON))?;
     let text = |name: &str| -> Result<String> { Ok(String::from_utf8(cat(exe, &under, name)?)?) };
@@ -188,7 +188,8 @@ fn build(exe: &Exe, at: &Place, list: &[Character], to: &Path) -> Result<()> {
     for (name, d) in &new { ensure!(cat(exe, &back, name)? == *d, "{name} reads back differently") }
     ensure!(back.entries.len() == under.entries.len() + new.len() - 2, "files are missing from what was written");
 
-    let adds: Vec<_> = list.iter().flat_map(|c| [(name64(&c.colour_name()), &c.colour), (name64(&c.normal_name()), &c.normal)]).collect();
+    let mut adds: Vec<_> = list.iter().flat_map(|c| [(name64(&c.colour_name()), &c.colour), (name64(&c.normal_name()), &c.normal)]).collect();
+    adds.extend(list.iter().filter_map(|c| Some((name64(&c.shine_name()?), c.shine.as_ref()?))));
     let store = store::grow(&std::fs::read(at.under(STORE))?, &adds)?;
     std::fs::write(to.join(STORE), &store)?;
     let back = store::names(&std::fs::read(to.join(STORE))?)?;
@@ -262,7 +263,7 @@ fn load(at: &Place, log: &mut String) -> Result<()> {
     let exe = Exe::load(&at.game.join("game_scarlett_master.exe"))?;
     let mut bad = Vec::new();
     let mut list = read_all(&exe, &files, &mut bad);
-    let names: Vec<u64> = list.iter().flat_map(|c| [name64(&c.colour_name()), name64(&c.normal_name())]).collect();
+    let names: Vec<u64> = list.iter().flat_map(|c| [Some(c.colour_name()), Some(c.normal_name()), c.shine_name()]).flatten().map(|n| name64(&n)).collect();
 
     // another mod's files: kept, and built on
     for rel in FILES {

@@ -12,6 +12,8 @@ void tick();
 // Before a swap starts: from now on the game's saves wait (one queued during the swap's frames would read the model).
 // tick lets them go again if the swap doesn't happen.
 void holdNow();
+// As another character: drop an autosave that waits, instead of going back for it. Off unless the player says so.
+extern bool skipAutosaves;
 // True while one of the game's saves is queued or being written (they read the player some frames after they are
 // queued): no swap now.
 bool busy();

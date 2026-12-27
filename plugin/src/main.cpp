@@ -26,6 +26,7 @@
 #include "peds.h"
 #include "people.h"
 #include "preview.h"
+#include "rig.h"
 #include "probe.h"
 #include "search.h"
 #include "style.h"
@@ -476,6 +477,7 @@ Item changeItem(const std::string& label, const std::string& name, uint64_t key)
 
 int g_searchPage = -1;
 int g_firstGroupPage = -1, g_myListPage = -1, g_recentPage = -1, g_customPage = -1, g_characterPage = -1, g_settingsPage = -1;
+int g_extrasPage = -1;
 int g_movementPage = -1, g_speedPage = -1, g_jumpPage = -1;
 int g_placesPage = -1, g_pickPage = -1, g_pickFor = 0;  // Jason and Lucia; whose pick is being chosen
 int g_locationPage = -1, g_colorPage = -1, g_keybindsPage = -1;
@@ -736,7 +738,9 @@ std::string movementValue() {
     return changed ? "Changed" : "Normal";
 }
 
+void addPlayRows(Page& p);
 void buildMain(Page& p) {
+    addPlayRows(p);
     {
         Item find{"Search characters", [] { g_query.clear(); }, g_searchPage, "", "Type a name"};
         find.search = true;
@@ -770,6 +774,79 @@ void buildMain(Page& p) {
     p.items.push_back(heading("Options"));
     p.items.push_back({"Movement", nullptr, g_movementPage, "", movementValue()});
     p.items.push_back({"Settings", nullptr, g_settingsPage});
+    p.items.push_back({"Character extras", nullptr, g_extrasPage});
+}
+
+// The custom character the player is: a new character they became, or Lucia or Jason when built in as one. Else null.
+const custom::Loaded* playing() {
+    if (const custom::Loaded* c = findCharacter(swap::currentModelKey())) return c;
+    const int who = places::whoOf(lead::noted());
+    if (who < 0 || swap::isChanged()) return nullptr;
+    const std::string built = custom::builtAtStart(who);
+    for (const custom::Loaded& c : g_characters)
+        if (!built.empty() && c.file == built) return &c;
+    return nullptr;
+}
+
+// Every frame: moves the bones of the character you are.
+void characterTick() {
+    const custom::Loaded* c = playing();
+    std::wstring path;
+    if (c) {
+        const std::string stem = c->file.substr(0, c->file.rfind('.'));
+        wchar_t wide[MAX_PATH] = L"";
+        MultiByteToWideChar(CP_UTF8, 0, stem.c_str(), -1, wide, MAX_PATH);
+        path = custom::folder() + L"\\" + wide + L".rig";
+    }
+    rig::tick(path);
+}
+
+// The top of the menu: a row for every custom character, and the way back.
+void addPlayRows(Page& p) {
+    for (const custom::Loaded& c : g_characters) {
+        Item it{"Play as " + c.name, [c] {
+                    if (swap::changeTo(c.key, c.name.c_str())) g_picked = true;
+                }};
+        it.value = swap::currentModelKey() == c.key ? "You now" : "";
+        it.model = c.key;
+        p.items.push_back(std::move(it));
+    }
+    if (swap::isChanged()) p.items.push_back({"Back to my own character", [] { backHome(); }});
+}
+
+void buildExtras(Page& p) {
+    const auto onOff = [](bool on) { return on ? "On" : "Off"; };
+    p.items.push_back({"Jiggle and face", [] {
+                           rig::settings.on = !rig::settings.on;
+                           saveValue(L"character", L"rig", rig::settings.on ? L"1" : L"0");
+                       },
+                       -1, "Needs a .rig file beside the .character", onOff(rig::settings.on)});
+    p.items.push_back({"Jiggle strength", [] {
+                           rig::settings.jiggle = rig::settings.jiggle >= 200 ? 0 : rig::settings.jiggle + 25;
+                           saveValue(L"character", L"jiggle", std::to_wstring(rig::settings.jiggle));
+                       },
+                       -1, "", std::to_string(rig::settings.jiggle) + "%"});
+    p.items.push_back({"Microphone mouth", [] {
+                           rig::settings.mic = !rig::settings.mic;
+                           saveValue(L"character", L"mic", rig::settings.mic ? L"1" : L"0");
+                       },
+                       -1, "", onOff(rig::settings.mic)});
+    p.items.push_back({"Hold face shape", [] { rig::nextShape(); }, -1, "For checking a face", rig::shapeName()});
+    p.items.push_back({"Skip autosaves", [] {
+                           saves::skipAutosaves = !saves::skipAutosaves;
+                           saveValue(L"character", L"skip_autosaves", saves::skipAutosaves ? L"1" : L"0");
+                       },
+                       -1, "As another character: drop the autosave instead of going back for it", onOff(saves::skipAutosaves)});
+}
+
+void loadExtras() {
+    const auto read = [](const wchar_t* key, int def) {
+        return static_cast<int>(GetPrivateProfileIntW(L"character", key, def, g_iniPath.c_str()));
+    };
+    rig::settings.on = read(L"rig", 1) != 0;
+    rig::settings.jiggle = std::clamp(read(L"jiggle", 100), 0, 200);
+    rig::settings.mic = read(L"mic", 0) != 0;
+    saves::skipAutosaves = read(L"skip_autosaves", 0) != 0;
 }
 
 void buildSettings(Page& p) {
@@ -983,6 +1060,7 @@ void buildStaticPages() {
     g_locationPage = addPage(Page{"Menu location", {}, 0, buildLocation});
     g_colorPage = addPage(Page{"Color", {}, 0, buildColor});
     g_keybindsPage = addPage(Page{"Keybinds", {}, 0, buildKeybinds});
+    g_extrasPage = addPage(Page{"Character extras", {}, 0, buildExtras});
 }
 
 // The key pressed while an action waits for its new key (Settings -> Keybinds).
@@ -1629,6 +1707,7 @@ void welcomeTick() {
 void scriptMain() {
     // Set up here rather than in DllMain, outside the loader lock.
     loadSettings();
+    loadExtras();
     loadMovement();
     follow::init(g_iniPath.substr(0, g_iniPath.find_last_of(L"\\/") + 1));
     if (GetPrivateProfileIntW(L"menu", L"clearance_once", 0, g_iniPath.c_str()) &&
@@ -1711,6 +1790,7 @@ void scriptMain() {
         lead::tick(swap::isChanged());
         places::tick(!g_stack.empty());
         saves::tick();  // the game's saves wait while you are another character
+        characterTick();
         {   // how the Jason / Lucia build is going (places.py's status line), as a notification when it changes
             static ULONGLONG lastRead = 0;
             static std::string lastStatus;
@@ -1763,3 +1843,4 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID exiting) {
     }
     return TRUE;
 }
+

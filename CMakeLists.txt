@@ -22,6 +22,7 @@ add_library(VicePeds SHARED
   plugin/src/lead.cpp
   plugin/src/places.cpp
   plugin/src/saves.cpp
+  plugin/src/rig.cpp
  
   plugin/src/preview.cpp
   plugin/src/follow.cpp
@@ -73,6 +74,12 @@ target_include_directories(cameratest PRIVATE plugin/src "${VICEHOOK_SDK}/inc")
 target_compile_definitions(cameratest PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(cameratest PRIVATE /W4 /WX /utf-8)
 add_test(NAME camera_framing COMMAND cameratest)
+
+# Checks the reading of .rig files.
+add_executable(rigtest tests/rigtest.cpp)
+target_include_directories(rigtest PRIVATE plugin/src)
+target_compile_options(rigtest PRIVATE /W4 /WX /utf-8 /EHsc)
+add_test(NAME rigfile COMMAND rigtest)
 
 # Checks the sums behind walk speed and jump height.
 add_executable(pacetest tests/pacetest.cpp)

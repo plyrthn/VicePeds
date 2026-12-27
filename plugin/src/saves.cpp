@@ -9,6 +9,9 @@
 #include "util.h"
 
 namespace saves {
+
+bool skipAutosaves = false;
+
 namespace {
 
 // ViceHook's save guard, looked up, not linked, so an older ViceHook still loads the plugin (since ViceHook 0.9.1).
@@ -87,8 +90,12 @@ void tick() {
         }
         return release();
     }
-    const uint32_t waiting = hold();
+    uint32_t waiting = hold();
     if (waiting == kCantHold) return;
+    if (skipAutosaves && changed && g_drop && (waiting & kAutosave)) {
+        g_drop(kAutosave);
+        waiting &= ~kAutosave;
+    }
     if (!waiting) {
         g_triedAt = 0, g_told = false;
         return;
