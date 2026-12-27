@@ -30,7 +30,7 @@ def main(src,dst,new,*own):
     carrier=CARRIER
     if own:
         from hashes import name64
-        hx=lambda v:(int(v,16) if re.fullmatch('[0-9a-f]{16}',v) else name64(v)).to_bytes(8,'little').hex(); carrier=(*map(hx,own),CARRIER[3])
+        hx=lambda v:(int(v,16) if re.fullmatch('[0-9a-f]{16}',v) else name64(v)).to_bytes(8,'little').hex(); carrier=(*map(hx,own),*CARRIER[len(own):])
     s=open(src,encoding='utf-8').read(); ids=[]
     def rec(m):
         r=m[0]; i=re.search(r'<_0x65121749>0x([0-9A-F]{8})<',r)[1]; ids.append(i)

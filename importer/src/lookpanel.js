@@ -4,6 +4,26 @@ import { LOOKS, applyShader, materialsOf, matcapsOf } from "./shaders.js";
 
 const $ = (id) => document.getElementById(id);
 
+// What the game's own lighting does with a part: [metal, roughness]. These go into its shine image.
+const SURFACES = [
+  ["As usual", null], ["Skin", [0, 0.55]], ["Cloth, matte", [0, 0.9]], ["Hair", [0, 0.6]], ["Satin", [0, 0.45]], ["Leather", [0, 0.35]],
+  ["Glossy", [0, 0.2]], ["Latex, wet", [0, 0.08]], ["Brushed metal", [1, 0.45]], ["Metal", [1, 0.25]], ["Chrome", [1, 0.08]],
+];
+
+function setSurface(material, name) {
+  const value = SURFACES.find((s) => s[0] === name)?.[1];
+  material.userData.shown ??= [material.metalness, material.roughness];
+  if (value) material.userData.surface = value;
+  else delete material.userData.surface;
+  [material.metalness, material.roughness] = value || material.userData.shown;
+}
+
+function surfaces(select, material) {
+  for (const [name] of SURFACES) select.add(new Option(name, name));
+  const now = material?.userData.surface;
+  select.value = SURFACES.find((s) => String(s[1]) === String(now ?? null))?.[0] || "As usual";
+}
+
 // ctx: { viewer, source(), status(text, isError), changed(), opened() }
 export function lookPanel(ctx) {
   const choices = new Map(); // material -> look id, only where it differs from the one for all
@@ -32,6 +52,16 @@ export function lookPanel(ctx) {
     top.length = 0;
     options(top, all);
     top.disabled = busy;
+    const every = $("lookSurface");
+    every.length = 0;
+    surfaces(every);
+    every.onchange = () => {
+      for (const material of materialsOf(ctx.source()?.meshes || [])) setSurface(material, every.value);
+      ctx.changed();
+      const picked = every.value;
+      show();
+      $("lookSurface").value = picked;
+    };
     $("lookBalls").replaceChildren(
       ...[...caps()].map(([name, url]) => {
         const ball = document.createElement("img");
@@ -52,14 +82,23 @@ export function lookPanel(ctx) {
         row.className = "part" + (material === chosen ? " chosen" : "");
         label.textContent = label.title = material.name || "Unnamed";
         options(select, choices.get(material) || all);
+        const surface = document.createElement("select"), both = document.createElement("div");
+        surfaces(surface, material);
+        surface.title = "How the game's light falls on it";
+        surface.disabled = busy;
+        surface.onchange = () => {
+          setSurface(material, surface.value);
+          ctx.changed();
+        };
+        both.append(select, surface);
         select.disabled = busy;
         select.onchange = () => {
           choices.set(material, select.value);
           paint(material);
         };
-        row.append(thumb(material), label, select);
+        row.append(thumb(material), label, both);
         row.onclick = (e) => {
-          if (e.target === select) return;
+          if (both.contains(e.target)) return;
           chosen = chosen === material ? null : material;
           show();
         };

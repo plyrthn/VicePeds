@@ -119,6 +119,9 @@ def from_glb(glb):
     tool([os.path.join(ROOT, "tools", "zdd", "build.py"), "--textures", atlas, "--target", KINDS[kind]["target"], "--into", "jeans", "--game", GAME,
           "--mod", mod, "--vicerpf", install.VICERPF, "--own-skeleton", "--body"], isolated=True)
     images = [os.path.join(at(mod, install.STORE), f"{k:016x}.png") for k in (COLOUR, NORMAL)]
+    shine = os.path.join(atlas, "shine.png")
+    if os.path.isfile(shine):
+        images.append(shine)
     return mod, images, info.get("height"), kind
 
 
@@ -165,13 +168,21 @@ def image(path, key):
     return b"IMG1" + struct.pack("<4I3I", *desc, pages, len(chunks), 0) + b"".join(struct.pack("<4Q", *c) for c in chunks) + data
 
 
+# a 1024 shine image of the game's, copied for its format and then drawn over
+SHINE_STORE, SHINE_LIKE = "data/ttdb/peds/ttdb_peds_{}_3.ttpf", 0x9a7aa414bd209d62
+
+
 def pack_images(names, cid, images):
     """The two pictures in the game's own compression, packed in a small copy of one of its stores."""
     st, mods, done = (os.path.join(BUILD, f"images_{k}") for k in ("game", "mod", "out"))
     os.makedirs(os.path.dirname(at(st, UI)))
     os.makedirs(at(mods, UI))
-    keys = {k: name64(f"csw_{cid}_{k}") for k in ("colour", "normal")}
-    store.grow(at(GAME, UI), at(st, UI), [(at(GAME, install.STORE), old, keys[k]) for old, k in ((COLOUR, "colour"), (NORMAL, "normal"))])
+    keys = {k: name64(f"csw_{cid}_{k}") for k in ("colour", "normal", "shine")[:len(images)]}
+    adds = [(at(GAME, install.STORE), old, keys[k]) for old, k in ((COLOUR, "colour"), (NORMAL, "normal"))]
+    if "shine" in keys:
+        holder = next(p for i in range(4) if SHINE_LIKE in store.read(p := at(GAME, SHINE_STORE.format(i)))[4])
+        adds.append((holder, SHINE_LIKE, keys["shine"]))
+    store.grow(at(GAME, UI), at(st, UI), adds)
     for path, k in zip(images, keys.values()):
         shutil.copy(path, os.path.join(at(mods, UI), f"{k:016x}.png"))
     run(["mod", "pack", st, mods, "-o", done], names)
@@ -238,7 +249,8 @@ def make(source, name, out, jiggle=False):
         run(["convert", "-o", like, f"{KITS}/{LIKE}.zkit"], names)
         xml = next(os.path.join(d, f) for d, _, fs in os.walk(like) for f in fs)
         mine = os.path.join(BUILD, "outfit.xml")
-        outfit.main(xml, mine, ped, piece, f"csw_{cid}_colour", f"csw_{cid}_normal")
+        shine = [f"csw_{cid}_shine"] if len(images) > 2 else []
+        outfit.main(xml, mine, ped, piece, f"csw_{cid}_colour", f"csw_{cid}_normal", *shine)
         with open(mine, "rb") as f:
             blobs["outfit"] = pack(names, "outfit", KITS, [(f"{LIKE}.zkit", f"{ped}.zkit")], {f"{ped}.zkit.xml": f.read()})
 

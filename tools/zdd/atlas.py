@@ -140,6 +140,8 @@ def main():
 
     # every mesh that is kept, grouped by the look it has
     tiles, meshes, seen = {}, [], set()
+    # a material's surface, [metal, roughness], as picked in the importer: any one of them asks for a shine image
+    finishes = any("surface" in (m.get("extras") or {}) for m in doc.get("materials", []))
     for node in doc["nodes"]:
         if "mesh" not in node or any(s in node.get("name", "").lower() for s in skip):
             continue
@@ -165,6 +167,10 @@ def main():
             factor = tuple(pbr.get("baseColorFactor", (1, 1, 1, 1))[:3])
             key = (doc["textures"][colour["index"]]["source"] if colour else None,
                    doc["textures"][normal["index"]]["source"] if normal else None, factor)
+            finish = None
+            if finishes:
+                finish = (mat.get("extras") or {}).get("surface") or [0, 0.7]
+                key += (json.dumps(finish),)
             p = numbers(prim["attributes"]["POSITION"])
             area = 0.0
             for i in range(0, len(p) - 8, 9):
@@ -172,7 +178,7 @@ def main():
                 v = [p[i + 6 + k] - p[i + k] for k in range(3)]
                 area += math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2
             t = tiles.setdefault(key, {"name": node.get("name", "?"), "colour": image(colour), "normal": image(normal),
-                                       "factor": factor, "worth": 0.0})
+                                       "factor": factor, "finish": finish, "worth": 0.0})
             name = node.get("name", "").lower()
             t["worth"] += area * (8 if "head" in name or "face" in name else 0.15 if "hair" in name else 1)
             uv = prim["attributes"].get(f"TEXCOORD_{(colour or normal or {}).get('texCoord', 0)}")
@@ -193,7 +199,7 @@ def main():
     sizes, own = {}, {}
     for key, t in tiles.items():
         side = max(t["colour"].size) if t["colour"] else 64
-        sizes[key] = own[key] = min(1024, 1 << max(6, round(math.log2(side))))
+        sizes[key] = own[key] = min(256 if t["name"] in ("Back", "StompersL") else 1024, 1 << max(6, round(math.log2(side))))
     while (corners := place(sizes)) is None:
         worst = min((k for k in sizes if sizes[k] > 32), key=lambda k: tiles[k]["worth"] / sizes[k] ** 2, default=None)
         if worst is None:
@@ -208,6 +214,8 @@ def main():
                 break
 
     colour_out, normal_out = Image.new("RGB", (SIZE, SIZE), (128, 128, 128)), Image.new("RGB", (SIZE, SIZE), (128, 128, 255))
+
+    shine_out = Image.new("RGB", (SIZE, SIZE), (0, 180, 0))
 
     def put(out, im, key):
         (x, y), size, inner = corners[key], sizes[key], sizes[key] - 2 * PAD
@@ -225,6 +233,10 @@ def main():
         if f != (1, 1, 1):  # the factor is linear light, the image isn't
             im = Image.merge("RGB", [c.point(lambda v, m=m: round(v * m ** (1 / 2.2))) for c, m in zip(im.split(), f)])
         put(colour_out, im, key)
+        if finishes:
+            metal, rough = t["finish"]
+            gloss = Image.new("RGB", (512, 512), (round(metal * 255), round(rough * 255), 0))
+            put(shine_out, gloss, key)
         kind = "flat"
         if t["normal"]:
             way = green_points_down(t["normal"])
@@ -256,6 +268,8 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     colour_out.save(os.path.join(a.out, "colour.png"))
     normal_out.save(os.path.join(a.out, "normal.png"))
+    if finishes:
+        shine_out.convert("RGBA").resize((1024, 1024), Image.Resampling.LANCZOS).save(os.path.join(a.out, "shine.png"))
     binary.extend(bytes(-len(binary) % 4))
     doc["buffers"] = [{"byteLength": len(binary)}]
     text = json.dumps(doc, separators=(",", ":")).encode()
