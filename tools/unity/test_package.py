@@ -50,5 +50,24 @@ def main():
     print("ok")
 
 
+def test_clips():
+    """A clip that poses shapes is an expression; one that switches an object is a toggle, whatever shapes it sets."""
+    head = "%YAML 1.1\n--- !u!74 &7400000\nAnimationClip:\n  m_Name: c\n  m_FloatCurves:\n"
+    curve = ("  - serializedVersion: 2\n    curve:\n      serializedVersion: 2\n      m_Curve:\n"
+             "      - serializedVersion: 3\n        time: 0\n        value: %d\n    attribute: %s\n    path: %s\n")
+    with tempfile.TemporaryDirectory() as folder:
+        assets = {}
+        for guid, name, body in (("a", "Smile", curve % (100, "blendShape.smile", "Body")),
+                                 ("b", "HatOn", curve % (1, "m_IsActive", "Head/Hat") + curve % (50, "blendShape.hair", "Body"))):
+            path = os.path.join(folder, guid + ".anim")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(head + body)
+            assets[guid] = {"path": f"Assets/{name}.anim", "file": path}
+        shapes, switched = P.clips(assets)
+    assert shapes == {"Smile": {"smile": 100.0}}, shapes
+    assert switched == {"Hat"}, switched
+
+
 if __name__ == "__main__":
+    test_clips()
     main()

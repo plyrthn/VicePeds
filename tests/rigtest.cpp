@@ -19,5 +19,6 @@ int main() {
     check(!rigfile::parse("spring tail nowhere 1 2 3 1 1 1 1 1\n", &rig).empty(), "an unknown anchor is refused");
     check(!rigfile::parse(good + "shape short 1\n", &rig).empty(), "a short shape is refused");
     check(!rigfile::parse("", &rig).empty(), "an empty file is refused");
+    check(rigfile::parse("part hat PH_Look\n", &rig).empty() && rig.parts.size() == 1, "a part alone is a rig");
     return failed;
 }

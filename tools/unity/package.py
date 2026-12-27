@@ -7,7 +7,7 @@ import struct
 import sys
 import tarfile
 
-WANTED = (".fbx", ".prefab", ".unity", ".mat", ".png", ".jpg", ".jpeg", ".tga", ".psd", ".tif", ".tiff", ".bmp", ".exr", ".dds")
+WANTED = (".fbx", ".prefab", ".unity", ".mat", ".png", ".jpg", ".jpeg", ".tga", ".psd", ".tif", ".tiff", ".bmp", ".exr", ".dds", ".anim")
 GUID = re.compile(r"^[0-9a-f]{32}$")
 MOST_BYTES = 6 << 30
 GAMEOBJECT, TRANSFORM, MESHRENDERER, MESHFILTER, SKINNED, BEHAVIOUR, INSTANCE, RECT = 1, 4, 23, 33, 137, 114, 1001, 224
@@ -144,6 +144,32 @@ def documents(text):
             data, _ = block(lines, 1, lines[1][0])
         out[int(m[2])] = {"cls": int(m[1]), "stripped": bool(m[3]), "data": data}
     return out
+
+
+def clips(assets):
+    """What the package's animation clips do: ({clip name: {blend shape: weight}} for faces, {names of the objects a clip
+    switches on or off})."""
+    shapes, switched = {}, set()
+    for entry in sorted(assets.values(), key=lambda e: e["path"]):
+        if not entry["file"] or not entry["path"].lower().endswith(".anim"):
+            continue
+        with open(entry["file"], encoding="utf-8", errors="replace") as f:
+            found = documents(f.read())
+        for doc in found.values():
+            weights, toggles = {}, False
+            for curve in doc["data"].get("m_FloatCurves") or []:
+                attribute, keys = str(curve.get("attribute", "")), (curve.get("curve") or {}).get("m_Curve") or []
+                if attribute == "m_IsActive":
+                    toggles = True
+                    switched.add(str(curve.get("path", "")).rpartition("/")[2])
+                elif attribute.startswith("blendShape.") and keys:
+                    value = keys[-1].get("value", 0)
+                    if isinstance(value, (int, float)) and value:
+                        weights[attribute.removeprefix("blendShape.")] = float(value)
+            # an outfit's clip also sets shapes, to stop clipping: that is no expression
+            if weights and not toggles:
+                shapes[os.path.splitext(os.path.basename(entry["path"]))[0]] = weights
+    return shapes, switched
 
 
 # ---------- Unity's ids for what is inside a model file ----------

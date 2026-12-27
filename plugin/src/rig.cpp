@@ -132,6 +132,8 @@ rigfile::Rig g_rig;
 std::wstring g_path;
 std::vector<Motion> g_motion;
 std::vector<float> g_weight;
+std::vector<bool> g_hidden;   // by part
+int g_expression = -1;        // the shape held as an expression, or none
 std::vector<Frame> g_frames;  // one read per anchor per frame
 Ped g_ped{};                  // the ped whose bones are being driven
 double g_clock = 0, g_nextBlink = 3;
@@ -143,6 +145,7 @@ void release() {
     }
     for (const rigfile::Spring& s : g_rig.springs) boneClear(g_ped, tagOf(s.bone));
     for (const std::string& d : g_rig.drivers) boneClear(g_ped, tagOf(d));
+    for (const rigfile::Part& p : g_rig.parts) boneClear(g_ped, tagOf(p.bone));
     g_ped = Ped{};
 }
 
@@ -161,6 +164,8 @@ void load(const std::wstring& path) {
     if (!why.empty()) notifyf("Rig file not used, %s", why.c_str());
     g_motion.assign(g_rig.springs.size(), Motion{});
     g_weight.assign(g_rig.shapes.size(), 0.f);
+    g_hidden.assign(g_rig.parts.size(), false);
+    g_expression = -1;
     if (settings.hold > static_cast<int>(g_rig.shapes.size())) settings.hold = 0;
 }
 
@@ -235,8 +240,9 @@ void face(Ped ped, float dt) {
     for (size_t i = 0; i < g_rig.shapes.size(); ++i) {
         const rigfile::Shape& shape = g_rig.shapes[i];
         const bool blinks = shape.name == "vrc.blink";
-        float want = blinks ? blink : 0.f;
+        float want = blinks && g_expression < 0 ? blink : 0.f;  // an expression has its own lids
         if (settings.mic && level > 0.008f && shape.name == spoken) want = std::min(1.0f, (level - 0.008f) * 14);
+        if (static_cast<int>(i) == g_expression) want = 1.f;
         if (settings.hold > 0) want = static_cast<int>(i) == settings.hold - 1 ? 1.f : 0.f;
         float& w = g_weight[i];
         w = blinks ? want : w + (want - w) * std::min(1.0f, dt * 18);
@@ -252,6 +258,28 @@ std::string shapeName() {
     return g_rig.shapes[settings.hold - 1].name;
 }
 
+std::vector<Choice> expressions() {
+    std::vector<Choice> out;
+    for (size_t i = 0; i < g_rig.shapes.size(); ++i)
+        if (g_rig.shapes[i].name.rfind("vrc.x_", 0) == 0)
+            out.push_back({static_cast<int>(i), g_rig.shapes[i].name.substr(6), static_cast<int>(i) == g_expression});
+    return out;
+}
+
+void toggleExpression(int id) { g_expression = g_expression == id ? -1 : id; }
+
+std::vector<Choice> parts() {
+    std::vector<Choice> out;
+    for (size_t i = 0; i < g_rig.parts.size(); ++i) out.push_back({static_cast<int>(i), g_rig.parts[i].name, !g_hidden[i]});
+    return out;
+}
+
+void togglePart(int id) {
+    if (id < 0 || id >= static_cast<int>(g_hidden.size())) return;
+    g_hidden[id] = !g_hidden[id];
+    if (!g_hidden[id] && g_ped.valid() && boneClear) boneClear(g_ped, tagOf(g_rig.parts[id].bone));
+}
+
 void nextShape() { settings.hold = (settings.hold + 1) % (static_cast<int>(g_rig.shapes.size()) + 1); }
 
 void tick(const std::wstring& path) {
@@ -262,7 +290,7 @@ void tick(const std::wstring& path) {
         if (!boneSet || !boneClear) return;
     }
     if (path != g_path) load(path);
-    const bool loaded = !g_rig.springs.empty() || !g_rig.drivers.empty();
+    const bool loaded = !g_rig.springs.empty() || !g_rig.drivers.empty() || !g_rig.parts.empty();
     const bool active = settings.on && loaded;
 
     g_wantMic = active && settings.mic;
@@ -293,6 +321,8 @@ void tick(const std::wstring& path) {
     g_frames.assign(g_rig.anchors.size(), Frame{});
     jiggle(ped, dt);
     face(ped, dt);
+    for (size_t i = 0; i < g_rig.parts.size(); ++i)
+        if (g_hidden[i]) boneSet(ped, tagOf(g_rig.parts[i].bone), 0, 0, 0, 0.001f, 0.001f, 0.001f);
 }
 
 void shutdown() {

@@ -114,7 +114,7 @@ function faceShapes(mesh) {
   const g = mesh.geometry;
   const out = [];
   for (const [name, at] of Object.entries(mesh.morphTargetDictionary || {})) {
-    const a = /^vrc\.(blink|v_)/.test(name) && g.morphAttributes.position?.[at];
+    const a = /^vrc\.(blink|v_|x_)/.test(name) && g.morphAttributes.position?.[at];
     if (!a) continue;
     const d = new Float32Array(a.count * 3);
     for (let i = 0; i < a.count; i++)

@@ -2,6 +2,7 @@
 // Jiggle, blinking and a microphone mouth for custom characters that come with a .rig file (rigfile.h), on ViceHook's
 // bone overrides.
 #include <string>
+#include <vector>
 
 #include <windows.h>
 
@@ -21,6 +22,16 @@ void tick(const std::wstring& path);
 std::string shapeName();
 // Holds the next shape, after the last one none.
 void nextShape();
+
+struct Choice {
+    int id;
+    std::string name;
+    bool on;
+};
+std::vector<Choice> expressions();  // the face clips of the character you are now
+void toggleExpression(int id);
+std::vector<Choice> parts();  // its switchable props
+void togglePart(int id);
 // Stops the microphone before a plugin reload unloads the code its thread runs.
 void shutdown();
 

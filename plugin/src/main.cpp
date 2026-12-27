@@ -832,6 +832,10 @@ void buildExtras(Page& p) {
                        },
                        -1, "", onOff(rig::settings.mic)});
     p.items.push_back({"Hold face shape", [] { rig::nextShape(); }, -1, "For checking a face", rig::shapeName()});
+    for (const rig::Choice& c : rig::parts())
+        p.items.push_back({c.name, [id = c.id] { rig::togglePart(id); }, -1, "A part of this character", onOff(c.on)});
+    for (const rig::Choice& c : rig::expressions())
+        p.items.push_back({c.name, [id = c.id] { rig::toggleExpression(id); }, -1, "A face expression", onOff(c.on)});
     p.items.push_back({"Skip autosaves", [] {
                            saves::skipAutosaves = !saves::skipAutosaves;
                            saveValue(L"character", L"skip_autosaves", saves::skipAutosaves ? L"1" : L"0");

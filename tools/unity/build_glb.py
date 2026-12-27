@@ -191,16 +191,28 @@ def face_shapes(descriptor, objects):
         own = said[i] if i < len(said) else None
         own = own if own in names else next((n for n in names if n.lower() == f"vrc.v_{viseme}".lower()), None)
         if own:
-            out[f"vrc.v_{viseme.lower()}"] = own
+            out[f"vrc.v_{viseme.lower()}"] = {own: 1.0}
     settings = descriptor.get("customEyeLookSettings") or {}
     mesh = objects.get((settings.get("eyelidsSkinnedMesh") or {}).get("fileID"))
     index = eyelid_index(settings)
     if mesh and mesh.data.shape_keys and 0 <= index < len(mesh.data.shape_keys.key_blocks) - 1:
-        out["vrc.blink"] = mesh.data.shape_keys.key_blocks[index + 1].name
+        out["vrc.blink"] = {mesh.data.shape_keys.key_blocks[index + 1].name: 1.0}
     else:
         own = next((n for n in names if re.fullmatch(r"(vrc\.)?(eye.?)?blink", n, re.I)), None)
         if own:
-            out["vrc.blink"] = own
+            out["vrc.blink"] = {own: 1.0}
+    return out
+
+
+def expressions(shapes, objects):
+    """{"vrc.x_<clip>": {shape key: how much}} for the clips that pose shapes the avatar has."""
+    names = {k.name for o in objects.values() if o.data.shape_keys for k in o.data.shape_keys.key_blocks[1:]}
+    out = {}
+    for clip, weights in shapes.items():
+        mix = {k: w / 100 for k, w in weights.items() if k in names}
+        name = "vrc.x_" + re.sub(r"\W+", "_", clip).strip("_")[:32]
+        if mix and mix not in out.values() and len(out) < 24:
+            out[name] = mix
     return out
 
 
@@ -224,12 +236,15 @@ def set_shapes(obj, weights, face):
 
     coords = read(mixed)
     moved = {}
-    for name, own in face.items():
-        key = keys.key_blocks.get(own)
-        if key:
-            delta = [a - b for a, b in zip(read(key), read(key.relative_key))]
-            if any(abs(d) > 1e-7 for d in delta):
-                moved[name] = delta
+    for name, mix in face.items():
+        delta = None
+        for own, amount in mix.items():
+            key = keys.key_blocks.get(own)
+            if key:
+                part = [(a - b) * amount for a, b in zip(read(key), read(key.relative_key))]
+                delta = part if delta is None else [a + b for a, b in zip(delta, part)]
+        if delta and any(abs(d) > 1e-7 for d in delta):
+            moved[name] = delta
     obj.shape_key_clear()
     obj.data.vertices.foreach_set("co", coords)
     if moved:
@@ -237,6 +252,7 @@ def set_shapes(obj, weights, face):
         for name, delta in moved.items():
             key = obj.shape_key_add(name=name, from_mix=False)
             key.data.foreach_set("co", [c + d for c, d in zip(coords, delta)])
+            key.value = 0  # or the export writes it switched on
     obj.data.update()
 
 
@@ -344,6 +360,11 @@ def build(source, out, want, folder, parts=()):
         pkg.warn("No blink shape was found: the eyes won't blink")
     if not any(name.startswith("vrc.v_") for name in face):
         pkg.warn("No mouth shapes were found: the mouth won't follow your voice")
+    shape_clips, switched = package.clips(assets)
+    face.update(expressions(shape_clips, found_meshes))
+    # what a clip switches, or the user turned on: tools/characters/parts.py makes a menu switch of the rigid ones
+    marked = [found_meshes[r["id"]] for r in avatar["renderers"]
+              if r["id"] in found_meshes and (r["name"] in switched or r["name"] in parts)]
     for r in avatar["renderers"]:
         obj = found_meshes.get(r["id"])
         if not obj:
@@ -381,6 +402,9 @@ def build(source, out, want, folder, parts=()):
             for role, bone in pkg.humanoid(r["model"]).items():
                 roles.setdefault(role, bone)
     keep = [o for o in keep if not loose(o, main, roles.get("hips"), pkg)]
+    for o in keep:
+        if o in marked:
+            o.name = o.name[:56] + "~toggle"
     wanted = set(keep) | ({main} if main else set())
     for o in list(wanted):
         while o.parent:

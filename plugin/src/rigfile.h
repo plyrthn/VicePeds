@@ -28,7 +28,11 @@ struct Shape {
     std::string name;
     std::vector<Vec> move;  // one per driver
 };
+struct Part {
+    std::string name, bone;  // a toggle: hidden by shrinking the bone its mesh hangs on
+};
 struct Rig {
+    std::vector<Part> parts;
     std::vector<Anchor> anchors;
     std::vector<Spring> springs;
     std::vector<std::string> drivers;
@@ -77,12 +81,16 @@ inline std::string parse(const std::string& text, Rig* out) {
             for (Vec& v : s.move) in >> v;
             if (!in) return bad("a shape needs 3 numbers for every driver");
             rig.shapes.push_back(s);
+        } else if (kind == "part") {
+            Part p;
+            if (!(in >> p.name >> p.bone)) return bad("a part needs a name and a bone");
+            rig.parts.push_back(p);
         } else {
             return bad("unknown record");
         }
     }
     if (!rig.drivers.empty() && rig.anchor("head") < 0) return "drivers need an anchor called head";
-    if (rig.springs.empty() && rig.drivers.empty()) return "nothing to move";
+    if (rig.springs.empty() && rig.drivers.empty() && rig.parts.empty()) return "nothing to move";
     *out = std::move(rig);
     return "";
 }

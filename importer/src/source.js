@@ -240,7 +240,7 @@ export function checkSource(src, target) {
   if (src.missing.length)
     out.push({ level: "warn", text: `Missing texture${src.missing.length === 1 ? "" : "s"}: ${src.missing.slice(0, 6).join(", ")}${src.missing.length > 6 ? "…" : ""}. If you have them, drop them here.` });
   if (src.notes) out.push(...src.notes);
-  if (s.morphs) out.push({ level: "info", text: `Has blend shapes: these aren't kept` });
+  if (s.morphs) out.push({ level: "info", text: `Has blend shapes: only blink, mouth and expression ones are kept` });
   if (src.animations.length) out.push({ level: "info", text: `${src.animations.length} animation${src.animations.length === 1 ? "" : "s"} in the file (not used)` });
   return out;
 }

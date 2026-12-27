@@ -14,7 +14,7 @@ from jiggle import ANCHORS, Glb, anchor_line, four, fmt, rest_positions, save_gl
 
 LIDS = ("PH_Hat", "PH_Headphone")  # left, right
 MOUTH = ("PH_Head", "PH_GlassesRoot", "PH_ScubaMask", "EarRig_L_Canal", "EarRig_R_Canal")
-SHAPE = re.compile(r"vrc\.(blink|v_)")
+SHAPE = re.compile(r"vrc\.(blink|v_|x_)")
 HEAD = "SKEL_Head"
 
 
@@ -108,7 +108,9 @@ def apply(source, out_glb, rig_path):
     if missing:
         raise ValueError(f"not the game's skeleton, it has no {missing[0]}")
 
-    mouth = [n for n in names if n != "vrc.blink"]
+    mouth = [n for n in names if n.startswith("vrc.v_")]
+    posed = [n for n in names if n.startswith("vrc.x_")]  # expressions: fitted to the weights the others made
+    extra = []  # one a vertex, beside verts: the expressions' deltas
     verts = []  # one a vertex: {bone: weight}, x, blink delta, mouth deltas
     for attributes, joints, shapes in prims:
         points = glb.accessor(attributes["POSITION"])
@@ -122,6 +124,17 @@ def apply(source, out_glb, rig_path):
                     w[name] = w.get(name, 0) + x
             verts.append((w, points[i][0], list(shapes.get("vrc.blink", none)[i]),
                           [c for n in mouth for c in shapes.get(n, none)[i]]))
+            extra.append([shapes.get(n, none)[i] for n in posed])
+    # a clip that mostly moves the body (a size slider, say) is no expression
+    faces = []
+    for s, name in enumerate(posed):
+        on_head = total = 0.0
+        for v, moved_by in zip(verts, extra):
+            size = math.hypot(*moved_by[s])
+            total += size
+            on_head += size if v[0].get(HEAD, 0) > 0.05 else 0.0
+        if total and on_head >= total / 2:
+            faces.append((s, name))
 
     # lids: how far a vertex goes in a blink, against most of the others
     blink = [math.hypot(*v[2]) for v in verts]
@@ -158,13 +171,17 @@ def apply(source, out_glb, rig_path):
         at += count
     shapes = []
     for name, columns, deltas in ([("vrc.blink", range(len(LIDS)), [v[2] for v in verts])] if "vrc.blink" in names else []) + [
-            (n, range(len(LIDS), len(drivers)), [v[3][s * 3:s * 3 + 3] for v in verts]) for s, n in enumerate(mouth)]:
+            (n, range(len(LIDS), len(drivers)), [v[3][s * 3:s * 3 + 3] for v in verts]) for s, n in enumerate(mouth)] + [
+            (n, range(len(drivers)), [list(moved_by[s]) for moved_by in extra]) for s, n in faces]:
         rows = [i for i, d in enumerate(deltas) if math.hypot(*d) > 1e-5 or any(final[i][c] > 0.05 for c in columns)]
         whole = [[0.0] * 3 for _ in drivers]
         if rows:
-            for c, move in zip(columns, moves([[final[i][c] for c in columns] for i in rows], [deltas[i] for i in rows])):
+            # expressions reach verts the bones barely hold: held tighter, or they throw the bones centimetres about
+            tight = {"ridge": 0.3, "limit": 0.012} if name.startswith("vrc.x_") else {}
+            for c, move in zip(columns, moves([[final[i][c] for c in columns] for i in rows], [deltas[i] for i in rows], **tight)):
                 whole[c] = move
-        shapes.append((name, whole))
+        if not name.startswith("vrc.x_") or max(math.hypot(*move) for move in whole) > 0.0005:
+            shapes.append((name, whole))  # an expression the bones can't show at all is left off the menu
     save_glb(out_glb, doc, data)
 
     lines = []

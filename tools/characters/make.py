@@ -219,6 +219,10 @@ def make(source, name, out, jiggle=False):
             own = rig or os.path.join(BUILD, "face.rig")
             if face.apply(source, os.path.join(BUILD, "face.glb"), own):
                 source, rig = os.path.join(BUILD, "face.glb"), own
+            import parts  # switches for rigid props
+            own = rig or os.path.join(BUILD, "parts.rig")
+            if parts.apply(source, os.path.join(BUILD, "parts.glb"), own):
+                source, rig = os.path.join(BUILD, "parts.glb"), own
             mod, images, height, kind = from_glb(source)
 
         say(step="pack", text="Packing the character")
