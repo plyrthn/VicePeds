@@ -306,6 +306,12 @@ std::string narrow(const std::wstring& w) {
     return s;
 }
 
+std::wstring widen(const std::string& s) {
+    wchar_t wide[128] = L"";
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, wide, 128);
+    return wide;
+}
+
 std::string trim(std::string s) {
     auto sp = [](unsigned char c) { return std::isspace(c) != 0; };
     s.erase(s.begin(), std::find_if_not(s.begin(), s.end(), sp));
@@ -788,6 +794,32 @@ const custom::Loaded* playing() {
     return nullptr;
 }
 
+// <character>.ini beside the .character keeps how you left that one: jiggle, parts and expression.
+std::wstring g_metaPath;
+
+void saveExtra(const std::wstring& key, const std::wstring& value) {
+    if (g_metaPath.empty()) saveValue(L"character", key.c_str(), value);
+    else if (!WritePrivateProfileStringW(L"character", key.c_str(), value.c_str(), g_metaPath.c_str()))
+        notifyf("Could not write this character's settings (error %lu)", GetLastError());
+}
+
+std::wstring metaText(const std::wstring& key) {
+    wchar_t text[128] = L"";
+    GetPrivateProfileStringW(L"character", key.c_str(), L"", text, 128, g_metaPath.c_str());
+    return text;
+}
+
+void loadExtras();
+
+// After the rig is read: the parts hidden and the expression held last time.
+void restoreRig() {
+    for (const rig::Choice& c : rig::parts())
+        if (c.on && metaText(L"part." + widen(c.name)) == L"0") rig::togglePart(c.id);
+    const std::wstring held = metaText(L"expression");
+    for (const rig::Choice& c : rig::expressions())
+        if (!c.on && widen(c.name) == held) rig::toggleExpression(c.id);
+}
+
 // Every frame: moves the bones of the character you are.
 void characterTick() {
     const custom::Loaded* c = playing();
@@ -798,7 +830,11 @@ void characterTick() {
         MultiByteToWideChar(CP_UTF8, 0, stem.c_str(), -1, wide, MAX_PATH);
         path = custom::folder() + L"\\" + wide + L".rig";
     }
+    const std::wstring meta = path.empty() ? path : path.substr(0, path.size() - 4) + L".ini";
+    const bool other = meta != g_metaPath;
+    if (other) g_metaPath = meta, loadExtras();
     rig::tick(path);
+    if (other && !meta.empty()) restoreRig();
 }
 
 // The top of the menu: a row for every custom character, and the way back.
@@ -818,19 +854,19 @@ void buildExtras(Page& p) {
     const auto onOff = [](bool on) { return on ? "On" : "Off"; };
     p.items.push_back({"Jiggle and face", [] {
                            rig::settings.on = !rig::settings.on;
-                           saveValue(L"character", L"rig", rig::settings.on ? L"1" : L"0");
+                           saveExtra(L"rig", rig::settings.on ? L"1" : L"0");
                        },
                        -1, "Needs a .rig file beside the .character", onOff(rig::settings.on)});
     p.items.push_back({"Jiggle strength", [] {
                            rig::settings.jiggle = rig::settings.jiggle >= 200 ? 0 : rig::settings.jiggle + 25;
-                           saveValue(L"character", L"jiggle", std::to_wstring(rig::settings.jiggle));
+                           saveExtra(L"jiggle", std::to_wstring(rig::settings.jiggle));
                        },
                        -1, "", std::to_string(rig::settings.jiggle) + "%"});
     // each click steps 25% up and wraps round, as strength does
     const auto tuner = [&p](std::string name, int* value, const std::wstring& key, const char* hint) {
         p.items.push_back({std::move(name), [value, key] {
                                *value = *value >= 250 ? 25 : *value + 25;
-                               saveValue(L"character", key.c_str(), std::to_wstring(*value));
+                               saveExtra(key, std::to_wstring(*value));
                            },
                            -1, hint, std::to_string(*value) + "%"});
     };
@@ -847,9 +883,17 @@ void buildExtras(Page& p) {
                        -1, "", onOff(rig::settings.mic)});
     p.items.push_back({"Hold face shape", [] { rig::nextShape(); }, -1, "For checking a face", rig::shapeName()});
     for (const rig::Choice& c : rig::parts())
-        p.items.push_back({c.name, [id = c.id] { rig::togglePart(id); }, -1, "A part of this character", onOff(c.on)});
+        p.items.push_back({c.name, [c] {
+                               rig::togglePart(c.id);
+                               saveExtra(L"part." + widen(c.name), c.on ? L"0" : L"1");
+                           },
+                           -1, "A part of this character", onOff(c.on)});
     for (const rig::Choice& c : rig::expressions())
-        p.items.push_back({c.name, [id = c.id] { rig::toggleExpression(id); }, -1, "A face expression", onOff(c.on)});
+        p.items.push_back({c.name, [c] {
+                               rig::toggleExpression(c.id);
+                               saveExtra(L"expression", c.on ? L"" : widen(c.name));
+                           },
+                           -1, "A face expression", onOff(c.on)});
     p.items.push_back({"Skip autosaves", [] {
                            saves::skipAutosaves = !saves::skipAutosaves;
                            saveValue(L"character", L"skip_autosaves", saves::skipAutosaves ? L"1" : L"0");
@@ -858,8 +902,10 @@ void buildExtras(Page& p) {
 }
 
 void loadExtras() {
+    // the character's own file first, then VicePeds.ini
     const auto read = [](const wchar_t* key, int def) {
-        return static_cast<int>(GetPrivateProfileIntW(L"character", key, def, g_iniPath.c_str()));
+        const int all = static_cast<int>(GetPrivateProfileIntW(L"character", key, def, g_iniPath.c_str()));
+        return g_metaPath.empty() ? all : static_cast<int>(GetPrivateProfileIntW(L"character", key, all, g_metaPath.c_str()));
     };
     rig::settings.on = read(L"rig", 1) != 0;
     rig::settings.jiggle = std::clamp(read(L"jiggle", 100), 0, 200);
