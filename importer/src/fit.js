@@ -441,9 +441,20 @@ export function fit(src, map, target, options = {}) {
     const byName = new Map();
     const root = new THREE.Group();
     root.name = src.name || "character";
+    // The model's eye bones: the game's eyeballs move to them and take their skin, so the game's own looking around works.
+    const eyes = new Map(); // game eyeball -> model bone
+    for (const [ball, side] of [["FB_L_Eyeball", "l|left"], ["FB_R_Eyeball", "r|right"]]) {
+      const named = new RegExp(`(^|[^a-z])(eye[._ ]?(${side})|(${side})[._ ]?eye)$`, "i");
+      const i = src.bones.findIndex((bone) => named.test(bone.name));
+      if (i >= 0 && R0.index.has(ball)) eyes.set(ball, i);
+    }
     G.forEach((b, i) => {
       const t = new THREE.Vector3(...b.t);
-      if (anchorAt[i]) {
+      if (eyes.has(b.n)) {
+        newPos[i] = Jb(eyes.get(b.n));
+        t.subVectors(newPos[i], newPos[b.p]).applyQuaternion(R0.quat[b.p].clone().invert());
+        scaleFor[i] = scaleFor[b.p];
+      } else if (anchorAt[i]) {
         if (b.p < 0) t.copy(anchorAt[i]);
         else t.subVectors(anchorAt[i], newPos[b.p]).applyQuaternion(R0.quat[b.p].clone().invert());
         newPos[i] = anchorAt[i].clone();
@@ -494,6 +505,8 @@ export function fit(src, map, target, options = {}) {
     });
     if (gtaRig) report.push({ level: "info", text: "Uses the game's own bone names: weights kept bone for bone" });
     else report.push({ level: "info", text: `Spine: ${spineChain.length} model bone${spineChain.length === 1 ? "" : "s"} spread over the game's 7` });
+    for (const [ball, i] of eyes) rules[i] = { g: gi(ball) };
+    if (eyes.size) report.push({ level: "info", text: "Eye bones found: the eyes look around with the game's" });
     const ruleFor = (i) => {
       for (let k = i; k >= 0; k = src.parent[k]) if (rules[k]) return rules[k];
       return { g: gi("SKEL_ROOT") };

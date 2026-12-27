@@ -287,6 +287,24 @@ async function chooseAvatar(sender, avatars) {
   return shown[response]?.guid || null;
 }
 
+// Outfits and props the prefab has switched off (a toggle's usual state): which of them should be on?
+async function chooseParts(sender, hidden) {
+  const win = BrowserWindow.fromWebContents(sender);
+  const first = await dialog.showMessageBox(win, {
+    message: `${hidden.length} part${hidden.length === 1 ? " is" : "s are"} switched off in this prefab.`,
+    detail: hidden.slice(0, 30).join(", ") + (hidden.length > 30 ? ", ..." : ""),
+    buttons: ["As the prefab shows it", "Choose parts to turn on"],
+    cancelId: 0,
+  });
+  const on = [];
+  if (first.response !== 1) return on;
+  for (const name of hidden) {
+    const { response } = await dialog.showMessageBox(win, { message: `Turn on "${name}"?`, buttons: ["Leave off", "Turn on", "Done"], cancelId: 2 });
+    if (response === 2) break;
+    if (response === 1) on.push(name);
+  }
+  return on;
+}
 // A .blend file or a .unitypackage as a .glb: { bytes, notes } or { error }.
 const OPEN_BLEND = path.join(__dirname, "..", "..", "tools", "blender", "open_blend.py");
 async function openBlend(sender, from) {
@@ -309,11 +327,19 @@ async function openBlend(sender, from) {
     folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), "characterswap-blend-"));
     const out = path.join(folder, "model.glb");
     const tell = (text) => sender.isDestroyed() || sender.send("fix-step", text);
-    const end = unity
-      ? await runBlender(blender, null, OPEN_UNITY, [path.resolve(from), out, avatar], folder, tell)
-      : await runBlender(blender, path.resolve(from), OPEN_BLEND, [out], folder, tell);
+    const convert = (parts) => unity
+      ? runBlender(blender, null, OPEN_UNITY, [path.resolve(from), out, avatar, JSON.stringify(parts)], folder, tell)
+      : runBlender(blender, path.resolve(from), OPEN_BLEND, [out], folder, tell);
+    const said = async () => (unity && fs.existsSync(out + ".json") ? JSON.parse(await fs.promises.readFile(out + ".json", "utf8")) : null);
+    let end = await convert([]);
     if (end || !fs.existsSync(out)) return { error: end || "Blender couldn't open that file." };
-    const report = unity && fs.existsSync(out + ".json") ? JSON.parse(await fs.promises.readFile(out + ".json", "utf8")) : null;
+    let report = await said();
+    const on = report?.hidden?.length ? await chooseParts(sender, report.hidden) : [];
+    if (on.length) {
+      end = await convert(on);
+      if (end) return { error: end };
+      report = await said();
+    }
     const notes = report ? report.warnings.slice(0, 8).map((text) => ({ level: "warn", text })) : [];
     return { bytes: await fs.promises.readFile(out), notes, female: report?.female, jiggle: !!(report?.female && report.physbones) };
   } catch (e) {

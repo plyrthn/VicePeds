@@ -308,7 +308,7 @@ def add_roles(path, roles):
     return len(bones)
 
 
-def build(source, out, want, folder):
+def build(source, out, want, folder, parts=()):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     say("STEP", "Unpacking the package")
     assets = package.unpack(source, folder)
@@ -322,8 +322,9 @@ def build(source, out, want, folder):
     avatar = pkg.avatar(guid)
 
     keep, made, used, found_meshes = [], {}, set(), {}
+    hidden_parts = sorted({r["name"] for r in avatar["renderers"] if not r["shown"] and r["model"] in assets})
     for r in avatar["renderers"]:
-        if not r["shown"]:
+        if not r["shown"] and r["name"] not in parts:
             continue
         if not r["model"] or r["model"] not in assets:
             pkg.warn(f"{r['name']}: its mesh isn't a model file in the package, so it's left out")
@@ -344,7 +345,7 @@ def build(source, out, want, folder):
     if not any(name.startswith("vrc.v_") for name in face):
         pkg.warn("No mouth shapes were found: the mouth won't follow your voice")
     for r in avatar["renderers"]:
-        obj = found_meshes.get(r["id"]) if r["shown"] else None
+        obj = found_meshes.get(r["id"])
         if not obj:
             continue
         set_shapes(obj, r["weights"], face)
@@ -393,7 +394,7 @@ def build(source, out, want, folder):
                               export_image_format="AUTO", export_yup=True, export_extras=True)
     n = add_roles(out, roles)
     report = {"prefab": assets[guid]["path"], "avatars": [p for _, p in found], "meshes": sorted(o.name for o in keep),
-              "materials": sorted(m.name for m in made.values() if m), "humanoidBones": n, "warnings": pkg.warnings, "physbones": avatar["physbones"],
+              "materials": sorted(m.name for m in made.values() if m), "humanoidBones": n, "warnings": pkg.warnings, "physbones": avatar["physbones"], "hidden": hidden_parts,
               # breast bones are how a package says it wants the woman's skeleton
               "female": bool(main and any(re.search(r"breast|boob|bust|oppai|\u80f8|\u4e73", bone.name, re.I) for bone in main.data.bones))}
     with open(out + ".json", "w", encoding="utf-8") as f:
@@ -407,7 +408,8 @@ if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:]
     try:
         with tempfile.TemporaryDirectory() as temp:
-            build(args[0], args[1], args[2] if len(args) > 2 else None, temp)
+            parts = json.loads(args[3]) if len(args) > 3 else []  # switched-off parts the user turned on
+            build(args[0], args[1], args[2] if len(args) > 2 else None, temp, parts)
     except package.Unreadable as e:
         say("FAILED", str(e))
         sys.exit(1)

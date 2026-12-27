@@ -19,7 +19,12 @@ Left out, with a note under Check fit:
 - see-through layers over the eyes (the game draws everything solid)
 - models that aren't FBX
 
+Parts the prefab has switched off (what a toggle would turn on) are listed, and you can turn any of them on for
+this character. For two outfits in game, save two characters and swap between them with "Play as".
+
 Also carried over:
+
+- eyes: the model's eye bones move the game's eyeballs, so they look around
 
 - blink and mouth: the descriptor's viseme and blink shapes go through the fit, and when the character is built
   they become moves of face bones in its `.rig` file (close to the shapes, not exact)
