@@ -18,11 +18,20 @@ function setSurface(material, name) {
   [material.metalness, material.roughness] = value || material.userData.shown;
 }
 
+const surfaceName = (material) => SURFACES.find((s) => String(s[1]) === String(material?.userData.surface ?? null))?.[0] || "As usual";
+
 function surfaces(select, material) {
   for (const [name] of SURFACES) select.add(new Option(name, name));
-  const now = material?.userData.surface;
-  select.value = SURFACES.find((s) => String(s[1]) === String(now ?? null))?.[0] || "As usual";
+  select.value = surfaceName(material);
 }
+
+const stored = (key) => {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+};
 
 // ctx: { viewer, source(), status(text, isError), changed(), opened() }
 export function lookPanel(ctx) {
@@ -30,6 +39,28 @@ export function lookPanel(ctx) {
   const added = new Map(); // matcaps the user loaded: name -> picture
   const caps = () => new Map([...matcapsOf(ctx.source()?.meshes || []), ...added]);
   let all = "plain", busy = false, chosen = null;
+
+  // What was picked is kept by the model's file name, and by material name inside it.
+  function save() {
+    const src = ctx.source();
+    if (!src) return;
+    const materials = materialsOf(src.meshes);
+    const said = {
+      all,
+      choices: materials.filter((m) => choices.has(m)).map((m) => [m.name, choices.get(m)]),
+      surfaces: materials.filter((m) => m.userData.surface).map((m) => [m.name, surfaceName(m)]),
+    };
+    try {
+      localStorage.setItem(`looks:${src.fileName}`, JSON.stringify(said));
+      localStorage.setItem("matcaps", JSON.stringify([...added]));
+    } catch (e) {
+      console.warn("looks not kept", e); // the added matcaps can be more than the storage takes
+    }
+  }
+  const changed = () => {
+    save();
+    ctx.changed();
+  };
 
   const options = (select, now) => {
     for (const l of LOOKS) select.add(new Option(l.label, l.id));
@@ -57,7 +88,7 @@ export function lookPanel(ctx) {
     surfaces(every);
     every.onchange = () => {
       for (const material of materialsOf(ctx.source()?.meshes || [])) setSurface(material, every.value);
-      ctx.changed();
+      changed();
       const picked = every.value;
       show();
       $("lookSurface").value = picked;
@@ -88,7 +119,7 @@ export function lookPanel(ctx) {
         surface.disabled = busy;
         surface.onchange = () => {
           setSurface(material, surface.value);
-          ctx.changed();
+          changed();
         };
         both.append(select, surface);
         select.disabled = busy;
@@ -116,7 +147,7 @@ export function lookPanel(ctx) {
     ctx.status("Painting the look…");
     try {
       await applyShader(ctx.viewer.renderer, src.meshes, all, choices, only, added);
-      ctx.changed();
+      changed();
       ctx.status("Look changed. Export or install to keep it.");
     } catch (e) {
       console.error(e);
@@ -140,6 +171,22 @@ export function lookPanel(ctx) {
       chosen = null;
       $("look").value = all;
       show();
+    },
+    // Puts back what was picked the last time this model was open.
+    restore() {
+      const src = ctx.source();
+      for (const [name, url] of stored("matcaps") || []) added.set(name, url);
+      const said = src && stored(`looks:${src.fileName}`);
+      if (!said) return;
+      all = said.all || "plain";
+      $("look").value = all;
+      const picked = new Map(said.choices), surface = new Map(said.surfaces);
+      for (const m of materialsOf(src.meshes)) {
+        if (picked.has(m.name)) choices.set(m, picked.get(m.name));
+        if (surface.has(m.name)) setSurface(m, surface.get(m.name));
+      }
+      if (all !== "plain" || choices.size) return paint(null);
+      if (surface.size) changed();
     },
     close: () => $("lookPanel").classList.add("hidden"),
     toggle() {

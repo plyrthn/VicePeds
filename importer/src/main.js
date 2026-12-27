@@ -520,6 +520,7 @@ function setSource(src, sameLook) {
   state.fresh = true;
   renderSlots();
   refit(true);
+  if (!sameLook) looks.restore();
 }
 
 // ---------- bone mapping ----------
@@ -1120,6 +1121,7 @@ if (param && !/^[a-z]+:/i.test(param)) {
 }
 
 // ---------- lights and keyboard shortcuts ----------
+$("light").onchange = () => viewer.setLight($("light").value);
 $("neon").onclick = () => {
   const on = !$("neon").classList.contains("on");
   $("neon").classList.toggle("on", on);

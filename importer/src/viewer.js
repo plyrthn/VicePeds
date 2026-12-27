@@ -48,6 +48,14 @@ export function lineMaterial(color, opacity) {
 
 const RIG_PANEL = 280; // how much of the view's left side the rigging panel covers, in pixels (index.html)
 
+// sky, ground, sky strength, sun, sun strength, where the sun is, light from the surroundings
+const LIGHTS = {
+  studio: [0xffffff, 0x3a3d46, 0.5, 0xffffff, 1.4, [1.5, 3, 4], 0.6],
+  noon: [0xbfd8ff, 0x8a7a5c, 1.1, 0xfff6e0, 3.2, [0.5, 5, 1.5], 0.7],
+  sunset: [0xff9a7a, 0x3b2440, 0.7, 0xff8a3d, 2.6, [4, 1, 2], 0.35],
+  night: [0x33406b, 0x0b0a14, 0.5, 0x9db4ff, 0.6, [-2, 3, 2], 0.12],
+};
+
 export class Viewer {
   constructor(container) {
     this.container = container;
@@ -63,8 +71,9 @@ export class Viewer {
     const pmrem = new THREE.PMREMGenerator(r);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.6;
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3d46, 0.5));
-    const key = new THREE.DirectionalLight(0xffffff, 1.4);
+    const sky = (this.sky = new THREE.HemisphereLight(0xffffff, 0x3a3d46, 0.5));
+    scene.add(sky);
+    const key = (this.keyLight = new THREE.DirectionalLight(0xffffff, 1.4));
     key.position.set(1.5, 3, 4);
     scene.add(key);
     // Rim lights from behind: pink on the left, aqua on the right. Off (L) for neutral light to judge colors.
@@ -139,6 +148,18 @@ export class Viewer {
     this.resize();
     this.frame();
     r.setAnimationLoop(() => this.render());
+  }
+
+  // Roughly the game's times of day, to judge surfaces by. Studio is the neutral one.
+  setLight(name) {
+    const [sky, ground, fill, sun, strength, at, around] = LIGHTS[name] || LIGHTS.studio;
+    this.sky.color.set(sky);
+    this.sky.groundColor.set(ground);
+    this.sky.intensity = fill;
+    this.keyLight.color.set(sun);
+    this.keyLight.intensity = strength;
+    this.keyLight.position.set(...at);
+    this.scene.environmentIntensity = around;
   }
 
   // Pink and aqua rim lights on, or off for neutral light.
