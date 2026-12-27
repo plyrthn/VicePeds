@@ -4,6 +4,7 @@ import os
 import tarfile
 import tempfile
 
+import mesh
 import package as P
 
 FBX, PREFAB = "a" * 32, "b" * 32
@@ -68,6 +69,23 @@ def test_clips():
     assert switched == {"Hat"}, switched
 
 
+def test_mesh():
+    """One triangle of a mesh saved as .asset: positions, its one shape and its indices come back."""
+    import struct
+    points = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0).hex()
+    text = ("Mesh:\n  m_SubMeshes:\n  - serializedVersion: 2\n    firstByte: 0\n    indexCount: 3\n    topology: 0\n    baseVertex: 0\n"
+            "  m_Shapes:\n    vertices:\n    - vertex: {x: 0, y: 0, z: 2}\n      normal: {x: 0, y: 0, z: 0}\n      tangent: {x: 0, y: 0, z: 0}\n      index: 1\n"
+            "    shapes:\n    - firstVertex: 0\n      vertexCount: 1\n      hasNormals: 0\n"
+            "    channels:\n    - name: up\n      nameHash: 1\n      frameIndex: 0\n      frameCount: 1\n"
+            "  m_BindPose: []\n  m_IndexFormat: 0\n  m_IndexBuffer: 000001000200\n  m_VertexData:\n    m_VertexCount: 3\n    m_Channels:\n"
+            "    - stream: 0\n      offset: 0\n      format: 0\n      dimension: 3\n"
+            f"    _typelessdata: {points}\n  m_CompressedMesh:\n")
+    got = mesh.read(text)
+    assert got["positions"][1] == (1, 0, 0) and got["submeshes"] == [[(0, 1, 2)]], got
+    assert got["shapes"] == [("up", {1: (0, 0, 2)})], got["shapes"]
+
+
 if __name__ == "__main__":
+    test_mesh()
     test_clips()
     main()

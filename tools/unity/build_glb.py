@@ -10,8 +10,11 @@ import tempfile
 
 import bmesh
 import bpy
+from mathutils import Matrix, Vector
+import numpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mesh  # noqa: E402
 import package  # noqa: E402
 
 BIGGEST = 2048  # the game's atlas is 2048
@@ -34,6 +37,25 @@ def say(kind, text):
     print(f"{kind} " + json.dumps({"text": text}), flush=True)
 
 
+def blend_as_fbx(path):
+    """Unity reads a .blend by having Blender write it out as FBX, so do the same."""
+    with bpy.data.libraries.load(path) as (source, loaded):
+        loaded.objects = source.objects
+    objects = [o for o in loaded.objects if o and o.type in ("MESH", "ARMATURE", "EMPTY")]
+    for o in objects:
+        bpy.context.scene.collection.objects.link(o)
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objects:
+        o.hide_set(False)
+        o.select_set(True)
+    out = path + ".fbx"
+    bpy.ops.export_scene.fbx(filepath=out, use_selection=True, bake_anim=False, add_leaf_bones=False)
+    for o in [o for o in loaded.objects if o]:
+        bpy.data.objects.remove(o, do_unlink=True)
+    bpy.data.orphans_purge(do_recursive=True)  # or the import renames everything to name.001
+    return out
+
+
 class Models:
     """Model files, each imported once."""
 
@@ -43,11 +65,17 @@ class Models:
     def load(self, guid):
         if guid not in self.objects:
             entry = self.assets[guid]
-            if not entry["file"] or not entry["file"].endswith(".fbx"):
-                raise package.Unreadable(f"{entry['path'] or guid} is not an FBX model (only FBX is read)")
+            file = entry["file"] or ""
+            if not file.endswith((".fbx", ".blend")):
+                # one odd accessory must not stop the whole avatar
+                say("STEP", f"Skipping {entry['path'] or guid}: only FBX and Blender models are read")
+                self.objects[guid] = []
+                return []
             say("STEP", f"Reading {os.path.basename(entry['path'])}")
+            if file.endswith(".blend"):
+                file = blend_as_fbx(file)
             before = set(bpy.data.objects)
-            bpy.ops.import_scene.fbx(filepath=entry["file"], use_anim=False, ignore_leaf_bones=False)
+            bpy.ops.import_scene.fbx(filepath=file, use_anim=False, ignore_leaf_bones=False)
             self.objects[guid] = [o for o in bpy.data.objects if o not in before]
         return self.objects[guid]
 
@@ -88,6 +116,92 @@ def find_object(models, r, pkg):
         if package.xxh64(f"Type:Mesh->{o.name.split('.00')[0]}0".encode()) == r["mesh"]:
             return o
     return next((o for o in meshes if o.name.split(".00")[0] == r["name"]), None)
+
+
+def asset_mesh(assets, r, pkg):
+    """A mesh saved as a Unity .asset, hung on whichever loaded skeleton has its bones."""
+    path = assets[r["model"]]["file"]
+    if not path:
+        return None
+    say("STEP", f"Reading {os.path.basename(assets[r['model']]['path'])}")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        data = mesh.read(f.read())
+    armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
+    if not data or not armatures or not data["joints"]:
+        return None
+    # a prefab that only changes some of a model's bones leaves the rest unnamed here
+    bones = (r["bones"] + [""] * len(data["bindposes"]))[:len(data["bindposes"])]
+    armature = max(armatures, key=lambda a: (sum(b in a.data.bones for b in bones), len(a.data.bones)))
+    # where the mesh's space lies in Blender's: fit each bone's place in the bind pose onto the loaded bone
+    origins = [numpy.linalg.inv(numpy.array(m).reshape(4, 4))[:3, 3] for m in data["bindposes"]]
+    pairs = [(p, armature.matrix_world @ armature.data.bones[b].head_local)
+             for b, p in zip(bones, origins) if b in armature.data.bones]
+    if len(pairs) < 4:
+        return None
+    ours = numpy.array([[*p, 1] for p, _ in pairs])
+    theirs = numpy.array([list(q) for _, q in pairs])
+    use = numpy.ones(len(pairs), bool)
+    for _ in range(4):  # bones that were moved in the prefab don't get a say
+        fit, _, rank, _ = numpy.linalg.lstsq(ours[use], theirs[use], rcond=None)
+        off = numpy.linalg.norm(ours @ fit - theirs, axis=1)
+        use = off <= max(0.005, float(numpy.median(off)) * 3)
+    if rank < 4:
+        return None
+    linear, shift = fit[:3].T, fit[3]
+    if numpy.median(off) > 0.02:
+        pkg.warn(f"{r['name']}: its bones don't line up well with the skeleton, check how it sits")
+
+    # an unnamed bone is the one that sits where its bind pose says
+    heads = numpy.array([list(armature.matrix_world @ b.head_local) for b in armature.data.bones])
+    for i, name in enumerate(bones):
+        if not name:
+            bones[i] = armature.data.bones[int(numpy.linalg.norm(heads - (linear @ origins[i] + shift), axis=1).argmin())].name
+    positions = numpy.array(data["positions"]) @ linear.T + shift
+    triangles = [(t, i) for i, part in enumerate(data["submeshes"]) for t in part if len(set(t)) == 3]
+    faces = numpy.array([t for t, _ in triangles])
+    normals = None
+    if data["normals"]:
+        normals = numpy.array(data["normals"]) @ numpy.linalg.inv(linear)
+        normals /= numpy.maximum(numpy.linalg.norm(normals, axis=1), 1e-12)[:, None]
+        # the two engines wind faces their own way: turn them until they agree with the normals
+        a, b, c = (positions[faces[:, k]] for k in range(3))
+        if (numpy.cross(b - a, c - a) * normals[faces[:, 0]]).sum(axis=1).mean() < 0:
+            faces = faces[:, ::-1]
+    me = bpy.data.meshes.new(r["name"])
+    me.from_pydata(positions.tolist(), [], faces.tolist())
+    for _ in data["submeshes"]:
+        me.materials.append(None)
+    me.polygons.foreach_set("material_index", [i for _, i in triangles])
+    if data["uvs"]:
+        layer = me.uv_layers.new(name="UVMap")
+        uvs = data["uvs"]
+        layer.data.foreach_set("uv", [x for loop in me.loops for x in uvs[loop.vertex_index]])
+    if normals is not None:
+        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+        me.normals_split_custom_set_from_vertices(normals.tolist())
+    obj = bpy.data.objects.new(r["name"], me)
+    bpy.context.scene.collection.objects.link(obj)
+    groups = {}
+    for v, (joints, weights) in enumerate(zip(data["joints"], data["weights"])):
+        for joint, weight in zip(joints, weights):
+            name = bones[int(joint)] if int(joint) < len(bones) else ""
+            if weight > 0 and name:
+                if name not in groups:
+                    groups[name] = obj.vertex_groups.new(name=name)
+                groups[name].add([v], weight, "ADD")
+    obj.parent = armature
+    obj.matrix_parent_inverse = armature.matrix_world.inverted()
+    obj.modifiers.new("Armature", "ARMATURE").object = armature
+    if data["shapes"]:
+        obj.shape_key_add(name="Basis", from_mix=False)
+        for name, offsets in data["shapes"]:
+            key = obj.shape_key_add(name=name, from_mix=False)
+            coords = positions.copy()
+            if offsets:
+                index = [i for i in offsets if i < len(coords)]
+                coords[index] += numpy.array([offsets[i] for i in index]) @ linear.T
+            key.data.foreach_set("co", coords.ravel().tolist())
+    return obj
 
 
 def image(path, colour):
@@ -256,7 +370,62 @@ def set_shapes(obj, weights, face):
     obj.data.update()
 
 
-def one_armature(meshes):
+def fits(other, main):
+    """An outfit's skeleton shares the body's bones by name and place. A pet or a gadget may only share names."""
+    shared = [(b, main.data.bones[b.name]) for b in other.data.bones if b.name in main.data.bones]
+    close = sum((other.matrix_world @ a.head_local - main.matrix_world @ b.head_local).length < 0.15 for a, b in shared)
+    return close > 0 and close * 2 >= len(shared)
+
+
+# HumanBodyBones numbers to the role names a model's avatar setup uses
+HUMAN = {0: "hips", 7: "spine", 8: "chest", 9: "neck", 10: "head", 11: "leftShoulder", 12: "rightShoulder",
+         13: "leftUpperArm", 14: "rightUpperArm", 15: "leftLowerArm", 16: "rightLowerArm", 17: "leftHand", 18: "rightHand",
+         1: "leftUpperLeg", 2: "rightUpperLeg", 3: "leftLowerLeg", 4: "rightLowerLeg", 5: "leftFoot", 6: "rightFoot", 54: "upperChest"}
+
+
+def hang(parts, main, roles, pkg):
+    """Hair, glasses and props with no skeleton in common with the body: put them where the prefab shows them and tie
+    them to the bone they are linked to or sit under. PARTS: {mesh object: its renderer}."""
+    to_blender = Matrix(((-1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+    hung, placed = [], {}
+    for obj, r in parts.items():
+        armature = obj.find_armature()
+        if armature is main or (armature and fits(armature, main)) or (not armature and obj.parent_type == "BONE"):
+            continue
+        bone = roles.get(HUMAN.get(r["link"])) or next((n for n in r["above"] if n in main.data.bones), None)
+        if not bone or bone not in main.data.bones:
+            continue
+        place = to_blender @ Matrix(r["world"]) @ to_blender.inverted()
+        if armature and armature not in placed:
+            # a file modelled at head height, put under the head, would count that height twice
+            middle = sum((obj.matrix_world @ Vector(c) for c in obj.bound_box), Vector()) / 8
+            target = main.matrix_world @ main.data.bones[bone].head_local
+            if (place @ middle - target).length > 0.6:
+                place = place @ Matrix.Translation(-armature.matrix_world.translation)
+            placed[armature] = (bone, place)
+            armature.matrix_world = place @ armature.matrix_world  # its meshes follow
+            for b in list(armature.data.bones):
+                if b.name in main.data.bones:
+                    b.name = f"{armature.name[:20]}_{b.name}"[:63]  # its vertex groups follow
+            bpy.context.view_layer.update()
+        world = obj.matrix_world.copy() if armature else place @ obj.matrix_world
+        obj.parent = None
+        obj.data.transform(world, shape_keys=True)
+        if world.determinant() < 0:
+            obj.data.flip_normals()
+        obj.matrix_world = Matrix()
+        if not armature:
+            obj.vertex_groups.clear()
+            obj.vertex_groups.new(name=bone).add(range(len(obj.data.vertices)), 1.0, "REPLACE")
+            obj.modifiers.new("Armature", "ARMATURE").object = main
+        obj.parent = armature or main
+        obj.matrix_parent_inverse = obj.parent.matrix_world.inverted()
+        hung.append(obj)
+    bpy.context.view_layer.update()
+    return hung, {a: bone for a, (bone, _) in placed.items()}
+
+
+def one_armature(meshes, pkg, hanging={}):
     """Clothes with a skeleton of their own are moved onto the body's, matched by bone name as Modular Avatar does."""
     armatures = []
     for o in meshes:
@@ -267,6 +436,11 @@ def one_armature(meshes):
         return None
     main = max(armatures, key=lambda a: len(a.data.bones))
     for other in [a for a in armatures if a is not main]:
+        if other not in hanging and not fits(other, main):
+            for o in [o for o in meshes if o.find_armature() is other]:
+                pkg.warn(f"{o.name}: it has a skeleton of its own that doesn't match the body's, so it's left out")
+                meshes.remove(o)
+            continue
         to_main = main.matrix_world.inverted() @ other.matrix_world
         missing = [(b.name, b.parent.name if b.parent else None, to_main @ b.head_local, to_main @ b.tail_local,
                     (to_main @ b.matrix_local).to_3x3().normalized().col[2])
@@ -278,8 +452,10 @@ def one_armature(meshes):
                 bone = main.data.edit_bones.new(name)
                 bone.head, bone.tail = head, tail
                 bone.align_roll(up)
-                if parent in main.data.edit_bones:
+                if parent and parent in main.data.edit_bones:
                     bone.parent = main.data.edit_bones[parent]
+                elif other in hanging:
+                    bone.parent = main.data.edit_bones[hanging[other]]
             bpy.ops.object.mode_set(mode="OBJECT")
         for o in meshes:
             for m in o.modifiers:
@@ -345,7 +521,8 @@ def build(source, out, want, folder, parts=()):
         if not r["model"] or r["model"] not in assets:
             pkg.warn(f"{r['name']}: its mesh isn't a model file in the package, so it's left out")
             continue
-        obj = find_object(models, r, pkg)
+        saved = assets[r["model"]]["path"].lower().endswith(".asset")
+        obj = asset_mesh(assets, r, pkg) if saved else find_object(models, r, pkg)
         if not obj:
             pkg.warn(f"{r['name']}: its mesh wasn't found in {assets[r['model']]['path']}")
             continue
@@ -370,9 +547,6 @@ def build(source, out, want, folder, parts=()):
         if not obj:
             continue
         set_shapes(obj, r["weights"], face)
-        if not obj.find_armature() and obj.parent_type != "BONE":
-            pkg.warn(f"{r['name']} isn't attached to any bone (a prop held by a constraint or toggle), so it's left out")
-            continue
         hidden = set()
         for i, slot in enumerate(obj.material_slots):
             own = slot.material.name.split(".00")[0] if slot.material else ""
@@ -381,7 +555,9 @@ def build(source, out, want, folder, parts=()):
                 want = pkg.material_by_name(own) if own else None
             info = want and pkg.material(want)
             name = info["name"] if info else own
-            if OVERLAY.search(name) or (info and info["colors"].get("_Color", [1, 1, 1, 1])[3] < 0.05):
+            # drawn after everything else and with no picture of its own: a lens or an effect, not a surface
+            glass = info and info["queue"] >= 3000 and "_MainTex" not in info["textures"]
+            if OVERLAY.search(name) or glass or (info and info["colors"].get("_Color", [1, 1, 1, 1])[3] < 0.05):
                 hidden.add(i)
                 pkg.warn(f"{name}: a see-through layer, left out")
                 continue
@@ -395,12 +571,24 @@ def build(source, out, want, folder, parts=()):
     if not keep:
         raise package.Unreadable("the avatar shows no meshes")
 
-    main = one_armature(keep)
+    parts_of = {found_meshes[r["id"]]: r for r in avatar["renderers"] if found_meshes.get(r["id"]) in keep}
     roles = {}
     for r in avatar["renderers"]:
         if r["model"] in assets:
             for role, bone in pkg.humanoid(r["model"]).items():
                 roles.setdefault(role, bone)
+    skeletons = [a for a in (o.find_armature() for o in keep) if a]
+    hanging = {}
+    if skeletons:
+        _, hanging = hang(parts_of, max(skeletons, key=lambda a: len(a.data.bones)), roles, pkg)
+    for o in [o for o in keep if not o.find_armature() and o.parent_type != "BONE"]:
+        pkg.warn(f"{parts_of[o]['name']} isn't attached to any bone (a prop held by a constraint or toggle), so it's left out")
+        keep.remove(o)
+    bpy.context.view_layer.update()
+    for o in [o for o in keep if max(o.dimensions) > 2.5]:  # a stage or a world effect, not something worn
+        pkg.warn(f"{parts_of[o]['name']} is far bigger than a person, so it's left out")
+        keep.remove(o)
+    main = one_armature(keep, pkg, hanging)
     keep = [o for o in keep if not loose(o, main, roles.get("hips"), pkg)]
     for o in keep:
         if o in marked:

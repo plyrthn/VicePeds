@@ -7,7 +7,7 @@ import struct
 import sys
 import tarfile
 
-WANTED = (".fbx", ".prefab", ".unity", ".mat", ".png", ".jpg", ".jpeg", ".tga", ".psd", ".tif", ".tiff", ".bmp", ".exr", ".dds", ".anim")
+WANTED = (".fbx", ".blend", ".asset", ".prefab", ".unity", ".mat", ".png", ".jpg", ".jpeg", ".tga", ".psd", ".tif", ".tiff", ".bmp", ".exr", ".dds", ".anim")
 GUID = re.compile(r"^[0-9a-f]{32}$")
 MOST_BYTES = 6 << 30
 GAMEOBJECT, TRANSFORM, MESHRENDERER, MESHFILTER, SKINNED, BEHAVIOUR, INSTANCE, RECT = 1, 4, 23, 33, 137, 114, 1001, 224
@@ -285,6 +285,22 @@ def remove(objects, ids):
         del objects[i]
 
 
+def matrix(transform):
+    """A Transform's local position, rotation and scale as one matrix."""
+    def part(key, names, default):
+        value = transform.get(key)
+        value = value if isinstance(value, dict) else {}
+        return [float(value[n]) if isinstance(value.get(n), (int, float)) else d for n, d in zip(names, default)]
+
+    x, y, z, w = part("m_LocalRotation", "xyzw", (0.0, 0.0, 0.0, 1.0))
+    scale = part("m_LocalScale", "xyz", (1.0, 1.0, 1.0))
+    move = part("m_LocalPosition", "xyz", (0.0, 0.0, 0.0))
+    turn = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+    return [[turn[r][c] * scale[c] for c in range(3)] + [move[r]] for r in range(3)] + [[0.0, 0.0, 0.0, 1.0]]
+
+
 class Package:
     def __init__(self, assets, model_nodes):
         """MODEL_NODES(guid) -> the nodes of that model file (see model_objects)."""
@@ -403,6 +419,48 @@ class Package:
             return True
 
         filters = {o["data"].get("m_GameObject", {}).get("fileID"): o["data"] for o in objects.values() if o["cls"] == MESHFILTER}
+        def name_of(ref):
+            go = objects.get(ref.get("fileID") if isinstance(ref, dict) else None, {}).get("data", {}).get("m_GameObject", {})
+            return objects.get(go.get("fileID"), {}).get("data", {}).get("m_Name", "")
+
+        def father_of(go):
+            ref = transform_of.get(go, {}).get("data", {}).get("m_Father", {}).get("fileID")
+            return objects.get(ref, {}).get("data", {}).get("m_GameObject", {}).get("fileID")
+
+        def chain(go):
+            out = []
+            while go in objects and go not in out:
+                out.append(go)
+                go = father_of(go)
+            return out
+
+        links = {}  # GameObject -> the humanoid bone VRCFury's Armature Link hangs it on
+        for o in objects.values():
+            refs = o["data"].get("references") if o["cls"] == BEHAVIOUR else None
+            for ref in (refs.get("RefIds") or []) if isinstance(refs, dict) else []:
+                kind, data = ref.get("type"), ref.get("data")
+                if isinstance(kind, dict) and kind.get("class") == "ArmatureLink" and isinstance(data, dict):
+                    to = data.get("linkTo") or [{}]
+                    bone = to[0].get("bone") if isinstance(to, list) and isinstance(to[0], dict) else data.get("boneOnAvatar")
+                    prop = (data.get("propBone") or {}).get("fileID")
+                    if prop and isinstance(bone, int):
+                        links[prop] = bone
+
+        def world_of(up):
+            world = [[float(r == c) for c in range(4)] for r in range(4)]
+            for at in up:
+                local = matrix(transform_of.get(at, {}).get("data", {}))
+                world = [[sum(local[r][k] * world[k][c] for k in range(4)) for c in range(4)] for r in range(4)]
+            return world
+
+        def placing(go, node):
+            """Where a part with a skeleton of its own is put: its model's place in the prefab (a Unity matrix), the
+            names of what it sits under, and the humanoid bone it is linked to."""
+            up = chain(go)
+            root = min(len(node.split("/")) if node else 1, max(len(up) - 2, 0))
+            link = next((bone for prop, bone in links.items() if set(up[root:]) & {prop} or up[root] in chain(prop)), None)
+            return {"world": world_of(up[root:]), "link": link, "above": [objects[g]["data"].get("m_Name", "") for g in up[root + 1:-1]]}
+
         renderers, descriptor, physbones = [], None, 0
         for oid, o in objects.items():
             data = o["data"]
@@ -419,7 +477,9 @@ class Package:
                 "id": oid,
                 "name": objects.get(go, {}).get("data", {}).get("m_Name", ""),
                 "shown": shown(go) and str(data.get("m_Enabled", 1)) != "0",
-                "model": data.get("model") or mesh.get("guid"),
+                "model": mesh.get("guid") or data.get("model"),  # a swapped mesh wins over the model's own
+                "bones": [name_of(b) for b in data.get("m_Bones") or []],
+                **placing(go, data.get("node")),
                 "node": data.get("node"),
                 "mesh": mesh.get("fileID"),
                 "materials": [m.get("guid") if isinstance(m, dict) else None for m in data.get("m_Materials") or []],
@@ -458,7 +518,8 @@ class Package:
         keywords = str(data.get("m_ShaderKeywords", "")) + str(data.get("m_ValidKeywords", ""))
         family = "liltoon" if "_lilToonVersion" in floats or "liltoon" in shader.lower() else \
             "poiyomi" if "poiyomi" in (shader + keywords).lower() or "_ShaderOptimizerEnabled" in floats else "other"
-        return {"name": data.get("m_Name", ""), "textures": textures, "colors": colors, "floats": floats, "shader": family}
+        return {"name": data.get("m_Name", ""), "textures": textures, "colors": colors, "floats": floats, "shader": family,
+                "queue": data.get("m_CustomRenderQueue", -1)}
 
     def material_by_name(self, name):
         """For an empty slot: the package's material called like the model's own."""
