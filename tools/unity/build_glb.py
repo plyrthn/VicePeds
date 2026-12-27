@@ -12,6 +12,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 import numpy
+from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mesh  # noqa: E402
@@ -237,6 +238,16 @@ def material(pkg, guid, made):
     main = next((info["textures"][k] for k in ("_MainTex", "_BaseMap", "_BaseColorMap", "_MainTexture") if k in info["textures"]), None)
     tint = info["colors"].get("_Color", [1, 1, 1, 1])
     picture = main and image(main, True)
+    cap = info["textures"].get("_Matcap")
+    # a logo whose matcap replaces the colour outright: its picture never shows, the matcap is its colour
+    if (cap and logo(info) and masked(info) and info["floats"].get("_MatcapEnable") and info["floats"].get("_MatcapReplace", 0) >= 0.9
+            and image(cap, True)):
+        small = image(cap, True).copy()
+        small.scale(64, 64)
+        pixels = numpy.array(small.pixels[:]).reshape(64, 64, 4)[32:52, 20:44, :3].mean(axis=(0, 1))  # its face, above the middle
+        bpy.data.images.remove(small)
+        picture, main = None, None
+        tint = [float(c) ** 2.2 for c in pixels] + [1.0]
     if picture:
         tex = tree.nodes.new("ShaderNodeTexImage")
         tex.image = picture
@@ -256,6 +267,119 @@ def material(pkg, guid, made):
     looks(mat, info)
     made[guid] = mat
     return mat
+
+
+def masked(info):
+    """The alpha mask that cuts this material's shape out, if it has one."""
+    floats = info["floats"]
+    if floats.get("_Mode", floats.get("_TransparentMode", 0)) and floats.get("_MainAlphaMaskMode", floats.get("_AlphaMaskMode", 0)):
+        return info["textures"].get("_AlphaMask")
+    return None
+
+
+def cut(obj, shapes):
+    """The game draws everything solid, so a cut-out layer is cut into the geometry. SHAPES: {slot: (mask file, the material's numbers)}."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    uv = bm.loops.layers.uv.active
+    for slot, (file, floats) in shapes.items():
+        picture = image(file, False)
+        if not uv or not picture:
+            continue
+        width, height = picture.size
+        pixels = numpy.array(picture.pixels[:], dtype=numpy.float32).reshape(height, width, picture.channels)[:, :, 0]
+
+        if floats.get("_AlphaMaskInvert"):
+            pixels = 1 - pixels
+        pixels = pixels + floats.get("_AlphaMaskValue", 0)
+        cutoff = floats.get("_Cutoff", 0.5)
+
+        def shows(at):
+            return pixels[int(at.y % 1 * (height - 1)), int(at.x % 1 * (width - 1))] >= cutoff
+
+        spread = numpy.random.default_rng(0).random((40, 2))  # points tried inside each face
+
+        def crossed(face):
+            corners = [loop[uv].uv for loop in face.loops]
+            seen = {shows(c) for c in corners}
+            for k in range(1, len(corners) - 1):
+                for u, v in spread:
+                    u, v = (1 - u, 1 - v) if u + v > 1 else (u, v)
+                    seen.add(shows(corners[0] + (corners[k] - corners[0]) * u + (corners[k + 1] - corners[0]) * v))
+            return len(seen) > 1
+
+        start = len(bm.faces)
+        for _ in range(9):
+            # only along the mask's own edge: the rest of the layer stays as coarse as it was
+            edges = list({loop.edge for f in bm.faces if f.material_index == slot and crossed(f) for loop in f.loops
+                          if (loop[uv].uv - loop.link_loop_next[uv].uv).length > 0.003})
+            if not edges or len(bm.faces) - start > 30000:
+                break
+            bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
+
+        gone = [f for f in bm.faces if f.material_index == slot
+                and not shows(sum((l[uv].uv for l in f.loops), Vector((0, 0))) / len(f.loops))]
+        bmesh.ops.delete(bm, geom=gone, context="FACES")
+        # a hair's width out, so it doesn't fight the layer it lies on
+        bm.normal_update()
+        for v in {v for f in bm.faces if f.material_index == slot for v in f.verts}:
+            out = v.normal * 0.002 / max(obj.matrix_world.to_scale())
+            for layer in bm.verts.layers.shape.values():
+                v[layer] += out
+            v.co += out
+    bm.to_mesh(obj.data)
+    bm.free()
+
+
+def cull(meshes, main, head):
+    """Takes out skin and cloth that lies right under another layer: hidden anyway, and it pokes through in motion."""
+    above = {head} | {b.name for b in main.data.bones[head].children_recursive} if head in main.data.bones else set()
+    on_head, trees, world = {}, {}, {}
+    for o in meshes:
+        groups = [g.name for g in o.vertex_groups]
+        on_head[o] = [bool(v.groups) and groups[max(v.groups, key=lambda g: g.weight).group] in above for v in o.data.vertices]
+        world[o] = [o.matrix_world @ v.co for v in o.data.vertices]
+        faces = [list(p.vertices) for p in o.data.polygons if not all(on_head[o][i] for i in p.vertices)]
+        if faces:
+            trees[o] = BVHTree.FromPolygons(world[o], faces)
+    gone = {}
+    for o in meshes:
+        turn = o.matrix_world.to_3x3().inverted().transposed()
+        covered = []
+        for i, v in enumerate(o.data.vertices):
+            out = (turn @ v.normal).normalized()
+            covered.append(not on_head[o][i] and any(
+                tree.ray_cast(world[o][i] + out * 0.0003, out, 0.015)[0] for other, tree in trees.items() if other is not o))
+        # one ring in from the edge of what is covered, so no hole shows at a hem
+        near = list(covered)
+        for p in o.data.polygons:
+            if not all(covered[i] for i in p.vertices):
+                for i in p.vertices:
+                    near[i] = False
+        gone[o] = [p.index for p in o.data.polygons if all(near[i] for i in p.vertices)]
+    for o, faces in gone.items():
+        if faces:
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            bm.faces.ensure_lookup_table()
+            bmesh.ops.delete(bm, geom=[bm.faces[i] for i in faces], context="FACES")
+            bm.to_mesh(o.data)
+            bm.free()
+    return sum(map(len, gone.values()))
+
+
+def logo(info):
+    """A mask that keeps only a little of its layer draws a logo or a decal, not a garment."""
+    picture = image(masked(info), False) if masked(info) else None
+    if not picture:
+        return False
+    small = picture.copy()
+    small.scale(128, 128)
+    values = numpy.array(small.pixels[:]).reshape(128, 128, 4)[:, :, 0]
+    bpy.data.images.remove(small)
+    if info["floats"].get("_AlphaMaskInvert"):
+        values = 1 - values
+    return (values + info["floats"].get("_AlphaMaskValue", 0) >= info["floats"].get("_Cutoff", 0.5)).mean() < 0.3
 
 
 def looks(mat, info):
@@ -281,6 +405,9 @@ def looks(mat, info):
             mat["matcapMode"] = int(floats.get("_MatCapBlendMode", 1 if floats.get("_MatcapAdd") else 3))
             tint = colors.get("_MatCapColor") or colors.get("_MatcapColor") or [1, 1, 1, 1]
             mat["matcapAmount"] = max(0.0, min(1.0, floats.get("_MatCapBlend", floats.get("_MatcapIntensity", 1)) * tint[3]))
+            replace = floats.get("_MatcapReplace", 0)
+            if floats.get("_MatcapEnable") and replace >= 0.5:  # Poiyomi's replace is a plain cover, not a multiply
+                mat["matcapMode"], mat["matcapAmount"] = 0, min(1.0, replace)
             bpy.data.images.remove(small)
 
 
@@ -547,7 +674,7 @@ def build(source, out, want, folder, parts=()):
         if not obj:
             continue
         set_shapes(obj, r["weights"], face)
-        hidden = set()
+        hidden, shapes = set(), {}
         for i, slot in enumerate(obj.material_slots):
             own = slot.material.name.split(".00")[0] if slot.material else ""
             want = r["materials"][i] if i < len(r["materials"]) else None
@@ -561,11 +688,14 @@ def build(source, out, want, folder, parts=()):
                 hidden.add(i)
                 pkg.warn(f"{name}: a see-through layer, left out")
                 continue
+            if info and masked(info):
+                shapes[i] = (masked(info), info["floats"])
             mat = material(pkg, want, made) if want else None
             if mat:
                 slot.material = mat
             else:
                 pkg.warn(f"{r['name']}: no material for {own or 'a slot'}, left plain")
+        cut(obj, shapes)
         drop_slots(obj, hidden)
         keep.append(obj)
     if not keep:
@@ -590,6 +720,9 @@ def build(source, out, want, folder, parts=()):
         keep.remove(o)
     main = one_armature(keep, pkg, hanging)
     keep = [o for o in keep if not loose(o, main, roles.get("hips"), pkg)]
+    if main:
+        say("STEP", "Cutting what is hidden under other layers")
+        say("STEP", f"{cull(keep, main, roles.get('head'))} hidden faces cut")
     for o in keep:
         if o in marked:
             o.name = o.name[:56] + "~toggle"
