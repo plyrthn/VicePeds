@@ -13,7 +13,8 @@ import { rigPanel } from "./rigpanel.js";
 import { texturePanel } from "./texturepanel.js";
 import { isPicture } from "./materials.js";
 import { EXPORTERS } from "./exporters/index.js";
-import { LOOKS, applyShader } from "./shaders.js";
+import { LOOKS } from "./shaders.js";
+import { lookPanel } from "./lookpanel.js";
 import { settingsWindow, keepButton, remembered } from "./settings.js";
 
 const host = window.csHost || null;
@@ -101,19 +102,12 @@ $("target").onchange = () => {
   refit();
 };
 for (const l of LOOKS) $("look").add(new Option(l.label, l.id));
-$("look").onchange = async () => {
-  if (!state.src) return;
-  status("Painting the look…");
-  try {
-    await applyShader(viewer.renderer, state.src.meshes, $("look").value);
-    viewer.setOriginal(state.src.norm);
-    refit();
-    status("Look changed. Export or install to keep it.", false, true);
-  } catch (e) {
-    console.error(e);
-    status(`The look couldn't be painted: ${e.message}`, true);
-  }
-};
+const looks = lookPanel({
+  viewer, source: () => state.src, status,
+  changed: () => { viewer.setOriginal(state.src.norm); refit(); },
+  opened: () => textures.shown && textures.close(),
+});
+$("look").onchange = () => state.src && looks.all($("look").value);
 $("heightMode").onchange = () => {
   const custom = $("heightMode").value === "custom";
   $("heightValue").classList.toggle("hidden", !custom);
@@ -341,6 +335,7 @@ function showFix() {
   $("rigModel").disabled = !src || !src.meshes.length;
   $("rigModel").textContent = src && src.bones.length ? "Make a new rig" : "Rig model";
   $("rigModel").classList.toggle("wanted", !!src && !src.bones.length && src.meshes.length > 0);
+  $("looks").disabled = !src || !src.meshes.length;
   $("fixTextures").disabled = !src || !src.meshes.length || fixing;
   $("fixTextures").classList.toggle("wanted", lost && !fixing);
   $("fixTextures").textContent = fixing ? "Fixing textures…" : src?.fixed ? "Textures fixed ✓" : "Fix textures";
@@ -396,7 +391,7 @@ async function fixTextures(blend) {
     if (said) status(`Textures weren't fixed. ${said}`, true);
   }
 }
-$("fixTextures").onclick = () => (textures.shown ? textures.close() : textures.open());
+$("fixTextures").onclick = () => (looks.close(), textures.shown ? textures.close() : textures.open());
 $("texBlend").onclick = () => fixTextures();
 $("texBlend").classList.toggle("hidden", !host?.fixTextures);
 $("rigModel").onclick = () => {
@@ -484,6 +479,7 @@ state.textures = textures;
 function setSource(src, sameLook) {
   rigger.forget();
   textures.forget(sameLook);
+  if (!sameLook) looks.reset();
   setMotion(false);
   stopClip();
   anims.forget();

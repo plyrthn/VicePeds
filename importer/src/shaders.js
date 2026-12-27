@@ -22,7 +22,8 @@ void main() {
 }`;
 // Painted light comes from the front and above, the same from behind, so a turned back isn't left black.
 const FRAGMENT = `
-uniform sampler2D map, matcap;
+uniform sampler2D map, matcap, capMask, glowMask;
+uniform float capMasked, capInvert, glowMasked;
 uniform vec3 tint, shade, glow;
 uniform float useShade, hasMatcap, matcapMode, matcapAmount, strength, power, rim, metal, painting;
 varying vec2 vUv; varying vec3 vNormal;
@@ -38,11 +39,13 @@ void main() {
     if (hasMatcap > 0.5) {
       vec3 cap = texture2D(matcap, vec2(n.x, -n.y) * 0.49 + 0.5).rgb;
       vec3 with_ = matcapMode < 0.5 ? cap : matcapMode < 1.5 ? c + cap : matcapMode < 2.5 ? c + cap - c * cap : c * cap;
-      c = mix(c, with_, matcapAmount);
+      float where = capMasked > 0.5 ? texture2D(capMask, vUv).r : 1.0;
+      if (capInvert > 0.5) where = 1.0 - where;
+      c = mix(c, with_, matcapAmount * where);
     }
     c += strength * pow(max(dot(m, normalize(vec3(0.3, 0.55, 0.9))), 0.0), power);
     c += rim * pow(1.0 - m.z, 3.0);
-    c += glow * base.rgb;
+    c += glow * base.rgb * (glowMasked > 0.5 ? texture2D(glowMask, vUv).r : 1.0);
   }
   gl_FragColor = vec4(c, base.a);
 }`;
@@ -57,48 +60,86 @@ function texture(image) {
   return t;
 }
 
+async function load(url) {
+  if (!url) return null;
+  const image = new Image();
+  // load events, not decode(): that one waits for ever while the window is in the background
+  return new Promise((done) => {
+    image.onload = () => done(texture(image));
+    image.onerror = () => done(null);
+    image.src = url;
+  });
+}
+
 // What the Unity material said, carried in the model file by tools/unity/build_glb.py.
 async function fromPackage(material) {
   const said = material.userData || {};
-  let matcap = null;
-  if (said.matcap) {
-    const image = new Image();
-    // load events, not decode(): that one waits for ever while the window is in the background
-    await new Promise((done) => {
-      image.onload = () => done((matcap = texture(image)));
-      image.onerror = done;
-      image.src = said.matcap;
-    });
-  }
-  return { shade: said.shade, glow: said.glow, matcap, mode: said.matcapMode, amount: said.matcapAmount };
+  return {
+    shade: said.shade, glow: said.glow, mode: said.matcapMode, amount: said.matcapAmount, invert: said.matcapMaskInvert,
+    matcap: await load(said.matcap), capMask: await load(said.matcapMask), glowMask: await load(said.glowMask),
+  };
 }
 
-export async function applyShader(renderer, meshes, id) {
-  const look = LOOKS.find((l) => l.id === id) || LOOKS[0];
+// The matcaps the model came with: name -> picture.
+export function matcapsOf(meshes) {
+  const found = new Map();
+  for (const mesh of meshes)
+    for (const m of [].concat(mesh.material)) if (m?.userData?.matcap) found.set(m.userData.matcapName || m.name, m.userData.matcap);
+  return found;
+}
+
+export function materialsOf(meshes) {
+  return [...new Set(meshes.flatMap((mesh) => [].concat(mesh.material)).filter(Boolean))];
+}
+
+// A part with no picture of its own still takes a look: it is painted on its plain colour.
+function plainPicture(color) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  const at = canvas.getContext("2d");
+  at.fillStyle = color ? color.getStyle() : "#ffffff";
+  at.fillRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false;
+  return t;
+}
+
+// ID: the look for everything. CHOICES: material -> its own look id, or "cap:<matcap name>". ONLY: repaint just this one.
+export async function applyShader(renderer, meshes, id, choices = new Map(), only = null) {
   const users = new Map(); // material -> [{ mesh, group }]
   for (const mesh of meshes) {
     const list = [].concat(mesh.material);
     list.forEach((m, i) => m && (users.get(m) || users.set(m, []).get(m)).push({ mesh, group: list.length > 1 ? i : -1 }));
   }
+  const caps = matcapsOf(meshes);
   const scene = new THREE.Scene(), camera = new THREE.Camera();
   for (const [material, parts] of users) {
-    if (!originals.has(material)) originals.set(material, { map: material.map, normalMap: material.normalMap });
+    if (only && material !== only) continue;
+    const choice = choices.get(material) || id;
+    const cap = choice.startsWith("cap:") ? caps.get(choice.slice(4)) : null;
+    const look = LOOKS.find((l) => l.id === choice) || (cap ? { id: "cap" } : LOOKS[0]);
+    if (!originals.has(material)) originals.set(material, { map: material.map, normalMap: material.normalMap, color: material.color?.clone() });
     const was = originals.get(material);
     if (material.map && material.map !== was.map) material.map.dispose();
     material.map = was.map;
+    if (was.color) material.color.copy(was.color);
     material.normalMap = look.flat ? null : was.normalMap;
     material.needsUpdate = true;
-    const image = was.map?.image;
-    if (look.id === "plain" || look.flat || !image?.width) continue;
+    if (look.id === "plain" || look.flat) continue;
+    const base = was.map?.image?.width ? was.map : plainPicture(was.color);
+    const image = base.image;
 
-    const own = look.id === "package" ? await fromPackage(material) : {};
+    const own = look.id === "package" ? await fromPackage(material) : cap ? { matcap: await load(cap), mode: 0 } : {};
     const [strength = 0, power = 1, rim = 0] = look.cap || [];
-    const source = was.map.clone();
+    const source = base.clone();
     source.colorSpace = THREE.NoColorSpace; // painted on the stored values, as they look
     source.needsUpdate = true;
     const uniforms = {
       map: { value: source }, matcap: { value: own.matcap }, hasMatcap: { value: own.matcap ? 1 : 0 }, matcapMode: { value: own.mode ?? 1 }, matcapAmount: { value: own.amount ?? 1 },
       tint: { value: new THREE.Vector3(1, 1, 1) }, shade: { value: new THREE.Vector3(...(own.shade || look.shade || [1, 1, 1])) },
+      capMask: { value: own.capMask }, capMasked: { value: own.capMask ? 1 : 0 }, capInvert: { value: own.invert ? 1 : 0 },
+      glowMask: { value: own.glowMask }, glowMasked: { value: own.glowMask ? 1 : 0 },
       glow: { value: new THREE.Vector3(...(own.glow || [0, 0, 0])) }, useShade: { value: own.shade || look.shade ? 1 : 0 },
       strength: { value: strength }, power: { value: power }, rim: { value: rim }, metal: { value: look.metal || 0 }, painting: { value: 0 },
     };
@@ -145,9 +186,10 @@ export async function applyShader(renderer, meshes, id) {
     canvas.width = image.width;
     canvas.height = image.height;
     canvas.getContext("2d").putImageData(new ImageData(pixels, image.width, image.height), 0, 0);
-    const map = was.map.clone();
+    const map = base.clone();
     map.source = new THREE.Source(canvas);
     map.needsUpdate = true;
     material.map = map;
+    if (!was.map && material.color) material.color.set(0xffffff);
   }
 }

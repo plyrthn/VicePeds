@@ -264,7 +264,7 @@ def material(pkg, guid, made):
         normal = tree.nodes.new("ShaderNodeNormalMap")
         tree.links.new(tex.outputs["Color"], normal.inputs["Color"])
         tree.links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
-    looks(mat, info)
+    looks(mat, info, pkg.assets)
     made[guid] = mat
     return mat
 
@@ -382,33 +382,57 @@ def logo(info):
     return (values + info["floats"].get("_AlphaMaskValue", 0) >= info["floats"].get("_Cutoff", 0.5)).mean() < 0.3
 
 
-def looks(mat, info):
+def data_url(picture, size):
+    small = picture.copy()
+    small.scale(size, size)
+    path = os.path.join(bpy.app.tempdir, "look.png")
+    small.filepath_raw, small.file_format = path, "PNG"
+    small.save()
+    bpy.data.images.remove(small)
+    with open(path, "rb") as f:
+        return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+
+
+def looks(mat, info, assets_of):
     """What the importer's "From its shader" look paints: lilToon's and Poiyomi's shadow colour, matcap and glow."""
     floats, colors, textures = info["floats"], info["colors"], info["textures"]
     shade = colors.get("_ShadowColor") or colors.get("_ShadowTint")
     if shade and (floats.get("_UseShadow") or floats.get("_ShadingEnabled")):
         mat["shade"] = shade[:3]
     if floats.get("_UseEmission") or floats.get("_EnableEmission"):
-        mat["glow"] = [min(1.0, c) for c in colors.get("_EmissionColor", [0, 0, 0])[:3]]
+        strength = floats.get("_EmissionStrength", 1)
+        glow = [min(1.0, c * strength) for c in colors.get("_EmissionColor", [0, 0, 0])[:3]]
+        if any(glow):
+            mat["glow"] = glow
+            where = textures.get("_EmissionMask") or textures.get("_EmissionBlendMask")
+            picture = where and image(where, False)
+            if picture:
+                mat["glowMask"] = data_url(picture, 512)
     cap = textures.get("_MatCapTex") or textures.get("_Matcap")
     if cap and (floats.get("_UseMatCap") or floats.get("_MatcapEnable")):
         picture = image(cap, True)
         if picture:
-            small = picture.copy()
-            small.scale(256, 256)
-            path = os.path.join(bpy.app.tempdir, "matcap.png")
-            small.filepath_raw, small.file_format = path, "PNG"
-            small.save()
-            with open(path, "rb") as f:
-                mat["matcap"] = "data:image/png;base64," + base64.b64encode(f.read()).decode()
-            # lilToon's blend modes: 0 normal, 1 add, 2 screen, 3 multiply
-            mat["matcapMode"] = int(floats.get("_MatCapBlendMode", 1 if floats.get("_MatcapAdd") else 3))
+            mat["matcap"] = data_url(picture, 256)
+            mat["matcapName"] = os.path.splitext(os.path.basename(cap))[0]
+            for guid, asset in assets_of.items():  # the file in the package is named by id: show the project's name
+                if asset["file"] == cap:
+                    mat["matcapName"] = os.path.splitext(os.path.basename(asset["path"]))[0]
+            # lilToon's blend modes: 0 normal, 1 add, 2 screen, 3 multiply. Poiyomi says each as an amount.
+            replace, add, multiply = (floats.get(k, 0) for k in ("_MatcapReplace", "_MatcapAdd", "_MatcapMultiply"))
+            if "_MatCapBlendMode" in floats:
+                mode, amount = int(floats["_MatCapBlendMode"]), floats.get("_MatCapBlend", 1)
+            elif replace >= 0.5:
+                mode, amount = 0, replace
+            else:
+                mode, amount = (1, add) if add else (3, multiply) if multiply else (0, replace)
             tint = colors.get("_MatCapColor") or colors.get("_MatcapColor") or [1, 1, 1, 1]
-            mat["matcapAmount"] = max(0.0, min(1.0, floats.get("_MatCapBlend", floats.get("_MatcapIntensity", 1)) * tint[3]))
-            replace = floats.get("_MatcapReplace", 0)
-            if floats.get("_MatcapEnable") and replace >= 0.5:  # Poiyomi's replace is a plain cover, not a multiply
-                mat["matcapMode"], mat["matcapAmount"] = 0, min(1.0, replace)
-            bpy.data.images.remove(small)
+            mat["matcapMode"], mat["matcapAmount"] = mode, max(0.0, min(1.0, amount * tint[3]))
+            where = textures.get("_MatcapMask") or textures.get("_MatCapBlendMask")
+            picture = where and image(where, False)
+            if picture:
+                mat["matcapMask"] = data_url(picture, 512)
+                mat["matcapMaskInvert"] = bool(floats.get("_MatcapMaskInvert"))
+
 
 
 # VRChat's fifteen mouth shapes, in the order the descriptor lists them
