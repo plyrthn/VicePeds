@@ -1,0 +1,25 @@
+name: build
+on:
+  push:
+    branches: [extras]
+permissions:
+  contents: read
+jobs:
+  build:
+    # tools\build.ps1 wants Visual Studio 2022
+    runs-on: windows-2022
+    steps:
+      # the patches in patches\ stop applying with CRLF line ends
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pipx run uv pip install --system pillow
+      - run: tools\build.ps1 -Package
+        shell: powershell
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VicePeds
+          path: release/*.zip
+          if-no-files-found: error
